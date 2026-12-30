@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { beginRender, commitRender, flushEffects, setRenderScheduler, useEffect, useImperativeHandle, useRef, useState } from "../runtime/hooks";
-import { setHollowHost } from "../runtime/host";
+import { setHollowHost, type HollowNative } from "../runtime/host";
 import { setMeasureFn } from "../runtime/measure";
 import { render } from "../runtime/renderer";
 import { calculateLayout, type LayoutNode } from "../runtime/layout";
 import { createPaintCommands } from "../runtime/paint";
+import { createNativeRenderer } from "../runtime/native-renderer";
+import { darkTheme, lightTheme } from "../runtime/styling/theme";
 import { memo } from "../runtime/memo";
 import {
   Easing,
@@ -1671,7 +1673,7 @@ describe("DateTimePicker", () => {
 });
 
 describe("Dialog backdrop", () => {
-  test("paints an opaque scrim from the default theme so the whole window never turns gray", () => {
+  test("paints a translucent overlay scrim through native ARGB paint", () => {
     beginRender();
     const tree = render(
       <Dialog open title="About">
@@ -1679,26 +1681,31 @@ describe("Dialog backdrop", () => {
       </Dialog>
     );
     const layout = calculateLayout(tree, 500, 0, 0);
-    // The native backend has no alpha channel: an rgba() backdrop would be
-    // flattened to an opaque gray sheet covering the window. The default theme
-    // therefore uses a solid neutral `overlay` token as the scrim.
-    expect(layout[0].background).toBe("#d4d4d4");
+    // The scrim token is translucent black; native paint carries ARGB, so the
+    // backdrop dims the window instead of hiding it behind an opaque sheet.
+    expect(lightTheme.colors.overlay).toBe("rgba(0, 0, 0, 0.5)");
+    expect(darkTheme.colors.overlay).toBe("rgba(0, 0, 0, 0.5)");
+    expect(layout[0].background).toBe("rgba(0, 0, 0, 0.5)");
     const commands = createPaintCommands(layout, 500, 760, 0);
-    expect(
-      commands.some(
-        (command) =>
-          (command.type === "rect" || command.type === "roundrect" || command.type === "text") &&
-          command.color.includes("rgba")
-      )
-    ).toBe(false);
     const scrimIndex = commands.findIndex(
-      (command) => command.type === "rect" && command.color === "#d4d4d4" && command.width === 500
+      (command) => command.type === "rect" && command.color === "rgba(0, 0, 0, 0.5)" && command.width === 500
     );
     const panelIndex = commands.findIndex(
       (command) => command.type === "roundrect" && command.color === "#ffffff"
     );
     expect(scrimIndex).toBeGreaterThan(-1);
     expect(panelIndex).toBeGreaterThan(scrimIndex);
+
+    const calls: unknown[][] = [];
+    const native = new Proxy({}, {
+      get: (_target, name) => (...args: unknown[]) => { calls.push([String(name), ...args]); },
+    }) as unknown as HollowNative;
+    createNativeRenderer(native).render(commands, 500, 760);
+    const scrimCall = calls.find(
+      (call) => call[0] === "hollow_fill_rect" && call[5] === ((0x80 << 24) | 0)
+    );
+    expect(scrimCall).toBeDefined();
+    expect(scrimCall!.slice(1, 5)).toEqual([0, 0, 500, scrimCall![4]]);
   });
 });
 

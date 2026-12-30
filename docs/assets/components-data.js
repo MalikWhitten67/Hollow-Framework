@@ -1002,7 +1002,7 @@ export function SignupForm() {
     name: "Dialog",
     kind: "component",
     category: "overlays",
-    summary: "A modal panel with a solid theme backdrop, title, description, close button and footer actions. Mount it as a root sibling next to your main content.",
+    summary: "A modal panel with a translucent theme scrim, title, description, close button and footer actions. Mount it as a root sibling next to your main content.",
     imports: ["Dialog"],
     props: [
       { name: "open", type: "boolean", default: "-", description: "Controlled visibility." },
@@ -1042,7 +1042,7 @@ export function SignupForm() {
   </div>
 </div>`,
     notes: [
-      "The backdrop uses the theme's solid <code>overlay</code> token (native paint commands are RGB), so it paints as an opaque scrim, not a translucent one.",
+      "The backdrop uses the theme's translucent <code>overlay</code> token (<code>rgba(0, 0, 0, 0.5)</code> in light and dark), painted through native ARGB so the page shows through dimmed. Override <code>overlay</code> or pass <code>backdropStyle</code> for a custom scrim.",
       "Mount the Dialog as a root sibling of your main column: <code>demo/app.tsx</code> renders it next to the scrolling content column.",
       "While open, focus stays in the dialog; Escape and a backdrop click close it unless disabled.",
     ],

@@ -4,14 +4,14 @@ import type { HollowChild } from "../jsx-runtime";
 
 /**
  * Hollow's default design tokens. The default (light) set follows shadcn/ui's
- * neutral theme, converted from OKLCH to opaque hex because Hollow's native
- * paint commands carry RGB only (no alpha channel). Every built-in component
+ * neutral theme, converted from OKLCH to hex. Native paint commands carry an
+ * ARGB alpha byte for translucent colours, so scrim tokens such as `overlay`
+ * use `rgba(...)` while the opaque palette stays hex. Every built-in component
  * reads these tokens through useTheme(), so restyling an app is a matter of
  * overriding tokens with ThemeProvider instead of importing another library.
  *
- * `overlay` is a Hollow-specific token: a black/50 scrim would paint as an
- * opaque black sheet here, so the light theme uses a solid light neutral scrim
- * instead so modal panels keep their contrast.
+ * `overlay` is a Hollow-specific token: a translucent black scrim
+ * (`rgba(0, 0, 0, 0.5)`) painted behind modal panels in both themes.
  */
 export interface ThemeColors {
   background: string;
@@ -67,7 +67,7 @@ export type ThemeInput = {
   radius?: Partial<ThemeRadius>;
 };
 
-/** Default light token set (shadcn/ui neutral palette, hex for Hollow's RGB painter). */
+/** Default light token set (shadcn/ui neutral palette; rgba only for translucent tokens). */
 export const lightTheme: HollowTheme = {
   colors: {
     background: "#ffffff",
@@ -89,7 +89,7 @@ export const lightTheme: HollowTheme = {
     border: "#e5e5e5",
     input: "#e5e5e5",
     ring: "#a1a1a1",
-    overlay: "#d4d4d4",
+    overlay: "rgba(0, 0, 0, 0.5)",
     sidebar: "#fafafa",
     sidebarForeground: "#0a0a0a",
     sidebarPrimary: "#171717",
@@ -129,7 +129,7 @@ export const darkTheme: HollowTheme = {
     border: "#2e2e2e",
     input: "#3a3a3a",
     ring: "#737373",
-    overlay: "#000000",
+    overlay: "rgba(0, 0, 0, 0.5)",
     sidebar: "#171717",
     sidebarForeground: "#fafafa",
     sidebarPrimary: "#1447e6",

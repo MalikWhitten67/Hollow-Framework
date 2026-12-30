@@ -591,7 +591,7 @@ function collectTextNodes(nodes: LayoutNode[]): LayoutNode[] {
 }
 
 describe("overlay components", () => {
-  test("Dialog uses a solid light scrim, paints above the page and closes from button/backdrop", () => {
+  test("Dialog paints a translucent scrim, paints above the page and closes from button/backdrop", () => {
     function Harness() {
       const [open, setOpen] = useState(false);
       return (
@@ -618,17 +618,13 @@ describe("overlay components", () => {
     beginRender(); tree = render(<Harness />); layout = calculateLayout(tree, 500, 0, 0);
     const overlay = requireLayoutNode(layout, "dlg-overlay");
     const panel = requireLayoutNode(layout, "dlg-panel");
-    expect(overlay.background).toBe("#d4d4d4");
+    expect(overlay.background).toBe("rgba(0, 0, 0, 0.5)");
     expect(overlay.width).toBe(500);
     expect(overlay.height).toBe(760);
     expect(panel.background).toBe("#ffffff");
     expect(panel.borderColor).toBe("#e5e5e5");
     const commands = createPaintCommands(layout, 500, 760, 0);
-    expect(commands.some((command) =>
-      (command.type === "rect" || command.type === "roundrect" || command.type === "text") &&
-      String((command as any).color ?? "").includes("rgba")
-    )).toBe(false);
-    const scrimIndex = commands.findIndex((command) => command.type === "rect" && command.color === "#d4d4d4" && command.width === 500);
+    const scrimIndex = commands.findIndex((command) => command.type === "rect" && command.color === "rgba(0, 0, 0, 0.5)" && command.width === 500);
     const panelIndex = commands.findIndex((command) => command.type === "roundrect" && command.color === "#ffffff" && command.x === panel.x);
     expect(scrimIndex).toBeGreaterThan(-1);
     expect(panelIndex).toBeGreaterThan(scrimIndex);

@@ -680,7 +680,7 @@ await launchApp(() =&gt; &lt;App /&gt;, { width: 900, height: 600 });</code></pr
         <h3>Tokens become CSS variables</h3>
         <p><code>ThemeProvider</code> renders a <code>display: contents</code> wrapper carrying the theme as CSS custom properties: camelCase names become kebab-case (<code>chart1</code> &rarr; <code>--chart-1</code>), and radii become <code>--radius-sm</code> through <code>--radius-full</code>. Stylesheets can use <code>var(--primary)</code>, <code>var(--background)</code> and friends. The root inline style seeds the default theme variables, so they are available even without a provider.</p>
         <div class="callout">
-          <p><strong>Scrims are tokens, not rgba.</strong> <code>Dialog</code> paints its backdrop with the solid <code>overlay</code> token (<code>#d4d4d4</code> light, <code>#000000</code> dark). Keep custom scrims as theme tokens rather than translucent <code>rgba(...)</code> fills.</p>
+          <p><strong>Scrims are tokens.</strong> <code>Dialog</code> paints its backdrop with the translucent <code>overlay</code> token (<code>rgba(0, 0, 0, 0.5)</code> in both themes) through the native ARGB paint path. Override <code>overlay</code> or pass <code>backdropStyle</code> for a custom scrim; <code>rgba(...)</code> fills are supported on every desktop backend.</p>
         </div>
       </section>
 

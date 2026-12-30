@@ -71,8 +71,8 @@ function DialogCloseButton({ id, label, onClose }: { id: string; label: string; 
 }
 
 /**
- * Modal dialog in shadcn's style. The backdrop uses the solid `overlay` token
- * because native paint commands carry RGB only (an rgba() scrim would turn opaque).
+ * Modal dialog in shadcn's style. The backdrop paints the theme's translucent
+ * `overlay` scrim token (`rgba(0, 0, 0, 0.5)` by default) through native ARGB paint.
  */
 export function Dialog({
   open = false, onOpenChange, onClose, title, description, children, footer, actions,
