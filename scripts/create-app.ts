@@ -30,7 +30,7 @@ export const TEMPLATES = ["starter"] as const;
 export type TemplateName = (typeof TEMPLATES)[number];
 
 /** Dependency spec used when the CLI runs from an installed package (no checkout to link). */
-export const DEFAULT_GITHUB_SPEC = "github:MalikWhitten67/VaderJS-Hollow#feature/hollow-bun-framework";
+export const DEFAULT_GITHUB_SPEC = "github:MalikWhitten67/Hollow-Framework#main";
 
 export interface ScaffoldOptions {
   /** Directory to create (or write into with force). */
@@ -350,7 +350,7 @@ function gitignore(): string {
 function readme({ appName, executableName }: TemplateContext): string {
   return `# ${appName}
 
-A [Hollow](https://github.com/MalikWhitten67/VaderJS-Hollow) desktop app, scaffolded with \`create-hollow-app\`.
+A [Hollow](https://github.com/MalikWhitten67/Hollow-Framework) desktop app, scaffolded with \`create-hollow-app\`.
 
 ## Requirements
 

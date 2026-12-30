@@ -48,6 +48,9 @@
     "test": "bun test",
     "test:all": "bun run typecheck && bun test"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "index.ts",
     "runtime",

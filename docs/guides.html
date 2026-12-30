@@ -106,7 +106,7 @@
           </div>
           <div class="kv">
             <h4>Linux: gcc + X11 + Cairo</h4>
-            <p>Debian/Ubuntu: <code>sudo apt install build-essential libx11-dev libcairo2-dev pkg-config</code>. Fedora and Arch equivalents are in <a href="../docs/DESKTOP.md">docs/DESKTOP.md</a>.</p>
+            <p>Debian/Ubuntu: <code>sudo apt install build-essential libx11-dev libcairo2-dev pkg-config</code>. Fedora and Arch equivalents are in <a href="../docs-md/DESKTOP.md">docs-md/DESKTOP.md</a>.</p>
           </div>
           <div class="kv">
             <h4>Android (optional)</h4>
@@ -485,8 +485,8 @@ Core/
 scripts/              build.ts, dev.ts, cli.ts, create-app.ts, installers.ts
 demo/app.tsx          one demo app for Windows, Linux and Android
 test/                 328 tests, stub backend, CSS native harness
-docs/                 DESKTOP.md, ANDROID-POC.md, CSS-COMPATIBILITY.md
-docs-site/            this static site: index.html, components.html, guides.html, assets/</code></pre>
+docs-md/              DESKTOP.md, ANDROID-POC.md, CSS-COMPATIBILITY.md
+docs/                 this static site: index.html, components.html, guides.html, assets/</code></pre>
         </div>
 
         <h3>How Hollow finds your app</h3>
@@ -1037,14 +1037,14 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
         <h3>Where to go next</h3>
         <ul>
           <li><a href="../README.md">README.md</a> for the complete feature list, roadmap checkboxes and detailed notes.</li>
-          <li><a href="../docs/DESKTOP.md">docs/DESKTOP.md</a> for Windows/Linux build details and prerequisites.</li>
-          <li><a href="../docs/ANDROID-POC.md">docs/ANDROID-POC.md</a> for the Android proof of concept and its verification notes.</li>
-          <li><a href="../docs/CSS-COMPATIBILITY.md">docs/CSS-COMPATIBILITY.md</a> for what the CSS engine accepts.</li>
+          <li><a href="../docs-md/DESKTOP.md">docs-md/DESKTOP.md</a> for Windows/Linux build details and prerequisites.</li>
+          <li><a href="../docs-md/ANDROID-POC.md">docs-md/ANDROID-POC.md</a> for the Android proof of concept and its verification notes.</li>
+          <li><a href="../docs-md/CSS-COMPATIBILITY.md">docs-md/CSS-COMPATIBILITY.md</a> for what the CSS engine accepts.</li>
           <li><a href="components.html">Component reference</a> for every export, its props, an example and a mockup.</li>
         </ul>
 
         <div class="callout">
-          <p><strong>Spotted a drift?</strong> These guides are maintained in <code>docs-site/</code> next to the code. Whenever the ABI, scripts, components or platform support changes, update the affected page here in the same change.</p>
+          <p><strong>Spotted a drift?</strong> These guides are maintained in <code>docs/</code> next to the code. Whenever the ABI, scripts, components or platform support changes, update the affected page here in the same change.</p>
         </div>
       </section>
 
@@ -1061,7 +1061,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M32 2 44 18 58 14 52 30 60 40 44 42 40 60 32 48 24 60 20 42 4 40 12 30 6 14 20 18Z" fill="#7dd3fc"/></svg></span>
           Hollow <span class="brand-tag">docs</span>
         </a>
-        <p>These guides are static HTML built into <code>docs-site/</code> &mdash; no build step, no external assets. The inline Basecamp app and backend tabs run entirely in this page.</p>
+        <p>These guides are static HTML built into <code>docs/</code> &mdash; no build step, no external assets. The inline Basecamp app and backend tabs run entirely in this page.</p>
       </div>
       <div class="footer-cols">
         <div class="footer-col">
@@ -1074,9 +1074,9 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
         <div class="footer-col">
           <h4>Repository</h4>
           <a href="../README.md">README</a>
-          <a href="../docs/DESKTOP.md">Desktop guide</a>
-          <a href="../docs/ANDROID-POC.md">Android guide</a>
-          <a href="../docs/CSS-COMPATIBILITY.md">CSS compatibility</a>
+          <a href="../docs-md/DESKTOP.md">Desktop guide</a>
+          <a href="../docs-md/ANDROID-POC.md">Android guide</a>
+          <a href="../docs-md/CSS-COMPATIBILITY.md">CSS compatibility</a>
         </div>
         <div class="footer-col">
           <h4>On this page</h4>

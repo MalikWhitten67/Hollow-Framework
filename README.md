@@ -495,7 +495,7 @@ The repository now exposes a package entrypoint, the `hollow` and `create-hollow
 Until a registry release exists, install directly from the repository:
 
 ```sh
-bun add github:MalikWhitten67/VaderJS-Hollow#feature/hollow-bun-framework
+bun add github:MalikWhitten67/Hollow-Framework#main
 ```
 
 Hollow currently requires Bun because its native bridge uses `bun:ffi`.
@@ -587,7 +587,7 @@ Run `bun run build` once before the first `bun run dev`: dev mode does not compi
 | --- | --- |
 | `--template=<name>` | Template to use (`starter`, the default). |
 | `--name=<pkg-name>` | Package name (default: derived from the folder name: `my-notes` gives package `my-notes`, executable `MyNotes` and display name "My Notes"). |
-| `--hollow=<spec>` | Dependency spec written to `package.json`. Default: the checkout the CLI runs from as `file:<relative path>`, or `github:MalikWhitten67/VaderJS-Hollow#feature/hollow-bun-framework` when the CLI runs from an installed package. |
+| `--hollow=<spec>` | Dependency spec written to `package.json`. Default: the checkout the CLI runs from as `file:<relative path>`, or `github:MalikWhitten67/Hollow-Framework#main` when the CLI runs from an installed package. |
 | `--force`, `-f` | Scaffold into a non-empty folder (unrelated files are kept, template files are overwritten). |
 | `--no-install` | Skip the `bun install` that runs after scaffolding. |
 | `--help`, `-h` | Show usage. |

@@ -244,7 +244,7 @@
       (entry.imports || []).join(" "),
       (entry.props || []).map(function (p) { return [p.name, p.type, p.default, p.description].join(" "); }).join(" "),
       plain((entry.notes || []).join(" ")),
-      plain(entry.example || "")
+      entry.example || ""
     ];
     var notes = Array.isArray(entry.notes) && entry.notes.length
       ? '<ul class="comp-notes">' + entry.notes.map(function (n) { return '<li>' + n + '</li>'; }).join("") + '</ul>'
@@ -386,7 +386,9 @@
     if (el.classList.contains("hidden")) clearSearch();
     if (force === true) return;
     window.requestAnimationFrame(function () {
-      el.scrollIntoView({ block: "start", behavior: "auto" });
+      // Deep links should land immediately even though the page uses smooth scrolling for in-page anchors.
+      try { el.scrollIntoView({ block: "start", behavior: "instant" }); }
+      catch (e) { el.scrollIntoView(true); }
     });
   }
 

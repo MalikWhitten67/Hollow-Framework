@@ -98,6 +98,7 @@ describe("create-hollow-app scaffolding", () => {
       dev: "hollow dev",
       build: "hollow build",
       "build:android": "hollow build --platform=android",
+      package: "hollow package",
       typecheck: "tsc --noEmit",
     });
     expect(pkg.hollow).toEqual({ entry: "src/app.tsx", name: "MyNotes", appName: "My Notes" });

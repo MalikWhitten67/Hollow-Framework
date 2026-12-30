@@ -4,9 +4,9 @@ Static documentation for Hollow. No build step, no package install, no external 
 
 ## Open it
 
-- Double-click `docs-site/index.html`, or
-- From the repository root run a static server such as `bunx serve docs-site` and open the printed URL, or
-- Open `docs-site/index.html` with Freecode's workspace browser.
+- Double-click `docs/index.html`, or
+- From the repository root run a static server such as `bunx serve docs` and open the printed URL, or
+- Open `docs/index.html` with Freecode's workspace browser.
 
 Pages:
 
@@ -63,12 +63,12 @@ Update the site in the same change as the code:
 7. **Sanity check**: open all three pages (desktop and narrow width), confirm no console errors, test the reference search and one deep link, switch the inline app's backend tabs, and run `bun -e` to validate `components-data.js` if you touched it:
 
    ```sh
-   bun -e 'globalThis.window = {}; await import("./docs-site/assets/components-data.js"); const c = window.HOLLOW_CATEGORIES, d = window.HOLLOW_COMPONENTS; const ids = new Set(c.map(x => x.id)); if (d.some(x => !ids.has(x.category))) throw new Error("bad category"); if (new Set(d.map(x => x.id)).size !== d.length) throw new Error("duplicate id"); console.log(c.length, "categories,", d.length, "entries");'
+   bun -e 'globalThis.window = {}; await import("./docs/assets/components-data.js"); const c = window.HOLLOW_CATEGORIES, d = window.HOLLOW_COMPONENTS; const ids = new Set(c.map(x => x.id)); if (d.some(x => !ids.has(x.category))) throw new Error("bad category"); if (new Set(d.map(x => x.id)).size !== d.length) throw new Error("duplicate id"); console.log(c.length, "categories,", d.length, "entries");'
    ```
 
 ## Conventions
 
-- LF line endings for everything under `docs-site/`.
+- LF line endings for everything under `docs/`.
 - No external requests: no CDN scripts, web fonts or remote images. Icons are inline SVG; the favicon is a data URL.
 - Keep motion respectful: the stylesheet disables transitions and animations under `prefers-reduced-motion: reduce`, and the hero float is decorative only.
-- `docs-site/` is plain static files; `bun run typecheck` and `bun test` do not cover it, so check changes in a browser.
+- `docs/` is plain static files; `bun run typecheck` and `bun test` do not cover it, so check changes in a browser.

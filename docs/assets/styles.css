@@ -1005,6 +1005,9 @@ code, pre, kbd { font-family: var(--font-mono); }
   padding-top: 30px;
   padding-bottom: 90px;
 }
+/* Let grid children shrink so long nowrap content (import lines, code) scrolls inside its card
+   instead of widening the whole page on narrow screens. */
+.docs-layout > * { min-width: 0; }
 
 .docs-sidebar {
   position: sticky;
@@ -1041,7 +1044,7 @@ code, pre, kbd { font-family: var(--font-mono); }
 .side-link.active .side-count { color: var(--accent-text); }
 
 @media (max-width: 900px) {
-  .docs-layout { grid-template-columns: 1fr; gap: 22px; padding-top: 20px; }
+  .docs-layout { grid-template-columns: minmax(0, 1fr); gap: 22px; padding-top: 20px; }
   .docs-sidebar {
     position: static;
     max-height: none;
