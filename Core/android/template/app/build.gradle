@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    // Fixed: the Java package and the JNI exports in Core/android/android_jni.c
+    // (Java_com_vaderjs_hollow_HollowNative_*) are generated for this package.
+    namespace 'com.vaderjs.hollow'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.vaderjs.hollow"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "{{VERSION_NAME}}"
+
+        ndk {
+            // arm64-v8a = physical devices; x86_64 = Android Studio emulator.
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=none"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            // CMakeLists.txt builds libhollow.so from Core/android/android.c,
+            // android_jni.c, Core/quickjs/hollow_quickjs.c and vendored QuickJS.
+            // The path is relative to this generated project (build/android).
+            path "{{CMAKE_PATH}}"
+            version "3.22.1"
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+            jniDebuggable true
+        }
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

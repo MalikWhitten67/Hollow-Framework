@@ -1,0 +1,997 @@
+/*
+ * hollow_quickjs.c — embedded QuickJS host for Hollow bundles.
+ *
+ * Installs __hollowNative (flat wrappers over the Hollow C ABI) and
+ * __hollowHost (platform, timers, log, clock) and owns a small virtual timer
+ * queue that the platform pumps from its frame callback (Choreographer on
+ * Android, the test harness on Linux).
+ */
+#include "hollow_quickjs.h"
+#include "vendor/quickjs.h"
+#include "../hollow.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define HOLLOW_MAX_TIMERS 256
+#define HOLLOW_MAX_CALLBACKS_PER_PUMP 512
+#define HOLLOW_STYLE_BUFFER 65536
+#define HOLLOW_FOLDER_BUFFER 32768
+
+typedef struct HollowTimer {
+    int id;
+    int active;
+    long long due_ms;
+    JSValue callback;
+    struct HollowTimer *next;
+} HollowTimer;
+
+struct HollowQuickJs {
+    JSRuntime *js_rt;
+    JSContext *ctx;
+    HollowQuickJsLogFn log_fn;
+    void *log_user;
+    long long now_ms;
+    int next_timer_id;
+    int timer_count;
+    HollowTimer *timers;
+    int destroyed;
+};
+
+/* ---------------------------------------------------------------
+   Logging and exceptions
+   --------------------------------------------------------------- */
+
+static void rt_log(HollowQuickJs *rt, const char *message) {
+    if (!message) return;
+    if (rt && rt->log_fn) {
+        rt->log_fn(rt->log_user, message);
+    } else {
+        fprintf(stderr, "[hollow] %s\n", message);
+    }
+}
+
+static HollowQuickJs *rt_from(JSContext *ctx) {
+    return (HollowQuickJs *)JS_GetContextOpaque(ctx);
+}
+
+static void report_exception(JSContext *ctx, HollowQuickJs *rt) {
+    JSValue exc = JS_GetException(ctx);
+    const char *text = JS_ToCString(ctx, exc);
+    if (!text) {
+        JS_FreeValue(ctx, exc);
+        rt_log(rt, "JS exception (unprintable)");
+        return;
+    }
+
+    char buffer[4096];
+    JSValue stack = JS_GetPropertyStr(ctx, exc, "stack");
+    const char *stack_text = NULL;
+    if (!JS_IsUndefined(stack) && !JS_IsNull(stack)) {
+        stack_text = JS_ToCString(ctx, stack);
+    }
+
+    if (stack_text && *stack_text) {
+        snprintf(buffer, sizeof(buffer), "JS error: %s\n%s", text, stack_text);
+    } else {
+        snprintf(buffer, sizeof(buffer), "JS error: %s", text);
+    }
+    rt_log(rt, buffer);
+
+    if (stack_text) JS_FreeCString(ctx, stack_text);
+    JS_FreeValue(ctx, stack);
+    JS_FreeCString(ctx, text);
+    JS_FreeValue(ctx, exc);
+}
+
+/* ---------------------------------------------------------------
+   Argument helpers
+   --------------------------------------------------------------- */
+
+static int arg_i32(JSContext *ctx, int argc, JSValueConst *argv, int i) {
+    int32_t v = 0;
+    if (i < argc) JS_ToInt32(ctx, &v, argv[i]);
+    return (int)v;
+}
+
+static double arg_f64(JSContext *ctx, int argc, JSValueConst *argv, int i) {
+    double v = 0;
+    if (i < argc) JS_ToFloat64(ctx, &v, argv[i]);
+    return v;
+}
+
+static const char *arg_str(JSContext *ctx, int argc, JSValueConst *argv, int i, const char *fallback) {
+    if (i >= argc) return fallback;
+    const char *s = JS_ToCString(ctx, argv[i]);
+    return s ? s : fallback;
+}
+
+static void free_str(JSContext *ctx, const char *s, const char *fallback) {
+    if (s && s != fallback) JS_FreeCString(ctx, s);
+}
+
+/* ---------------------------------------------------------------
+   __hollowNative: CSS engine
+   --------------------------------------------------------------- */
+
+static JSValue js_css_reset(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_css_reset();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_css_clear_stylesheets(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_css_clear_stylesheets();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_css_reset_tree(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_css_reset_tree();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_css_add_stylesheet(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *source = arg_str(ctx, argc, argv, 0, "");
+    int result = hollow_css_add_stylesheet(source);
+    free_str(ctx, source, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_css_set_viewport(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_css_set_viewport((float)arg_f64(ctx, argc, argv, 0), (float)arg_f64(ctx, argc, argv, 1));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_css_begin_tree(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    return JS_NewInt32(ctx, hollow_css_begin_tree(arg_i32(ctx, argc, argv, 0)));
+}
+
+static JSValue js_css_set_node(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    int index = arg_i32(ctx, argc, argv, 0);
+    int parent = arg_i32(ctx, argc, argv, 1);
+    const char *tag = arg_str(ctx, argc, argv, 2, "");
+    const char *id = arg_str(ctx, argc, argv, 3, "");
+    const char *classes = arg_str(ctx, argc, argv, 4, "");
+    const char *inline_style = arg_str(ctx, argc, argv, 5, "");
+    int result = hollow_css_set_node(index, parent, tag, id, classes, inline_style);
+    free_str(ctx, inline_style, "");
+    free_str(ctx, classes, "");
+    free_str(ctx, id, "");
+    free_str(ctx, tag, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_css_set_attribute(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *name = arg_str(ctx, argc, argv, 1, "");
+    const char *value = arg_str(ctx, argc, argv, 2, "");
+    int result = hollow_css_set_attribute(arg_i32(ctx, argc, argv, 0), name, value);
+    free_str(ctx, value, "");
+    free_str(ctx, name, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_css_set_text_content(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    return JS_NewInt32(ctx, hollow_css_set_text_content(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1)));
+}
+
+static JSValue js_css_compute(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_css_compute());
+}
+
+static JSValue js_css_get_node_count(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_css_get_node_count());
+}
+
+static JSValue js_css_get_property(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *property = arg_str(ctx, argc, argv, 1, "");
+    char buffer[512];
+    int found = hollow_css_get_property(arg_i32(ctx, argc, argv, 0), property, buffer, (int)sizeof(buffer));
+    free_str(ctx, property, "");
+    if (!found) return JS_NULL;
+    buffer[sizeof(buffer) - 1] = '\0';
+    return JS_NewString(ctx, buffer);
+}
+
+static JSValue js_css_get_computed_style(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    char *buffer = (char *)malloc(HOLLOW_STYLE_BUFFER);
+    if (!buffer) return JS_NewStringLen(ctx, "", 0);
+    int length = hollow_css_get_computed_style(arg_i32(ctx, argc, argv, 0), buffer, HOLLOW_STYLE_BUFFER);
+    if (length < 0) length = 0;
+    if (length > HOLLOW_STYLE_BUFFER - 1) length = HOLLOW_STYLE_BUFFER - 1;
+    JSValue result = JS_NewStringLen(ctx, buffer, (size_t)length);
+    free(buffer);
+    return result;
+}
+
+static JSValue js_css_get_applied_style(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    char *buffer = (char *)malloc(HOLLOW_STYLE_BUFFER);
+    if (!buffer) return JS_NewStringLen(ctx, "", 0);
+    int length = hollow_css_get_applied_style(arg_i32(ctx, argc, argv, 0), buffer, HOLLOW_STYLE_BUFFER);
+    if (length < 0) length = 0;
+    if (length > HOLLOW_STYLE_BUFFER - 1) length = HOLLOW_STYLE_BUFFER - 1;
+    JSValue result = JS_NewStringLen(ctx, buffer, (size_t)length);
+    free(buffer);
+    return result;
+}
+
+static JSValue js_css_get_diagnostic(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    char buffer[1024];
+    buffer[0] = '\0';
+    hollow_css_get_diagnostic(buffer, (int)sizeof(buffer));
+    buffer[sizeof(buffer) - 1] = '\0';
+    return JS_NewString(ctx, buffer);
+}
+
+/* ---------------------------------------------------------------
+   __hollowNative: window, lifecycle, clipboard
+   --------------------------------------------------------------- */
+
+static JSValue js_create_window(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    return JS_NewInt32(ctx, hollow_create_window(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1)));
+}
+
+static JSValue js_poll_events(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_poll_events());
+}
+
+static JSValue js_close_window(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_close_window();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_get_client_width(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_get_client_width());
+}
+
+static JSValue js_get_client_height(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_get_client_height());
+}
+
+static JSValue js_consume_resized(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_consume_resized());
+}
+
+static JSValue js_request_redraw(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_request_redraw();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_request_redraw_rect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_request_redraw_rect(
+        arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1),
+        arg_i32(ctx, argc, argv, 2), arg_i32(ctx, argc, argv, 3));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_get_scale_factor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewFloat64(ctx, (double)hollow_get_scale_factor());
+}
+
+static JSValue js_get_refresh_rate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_get_refresh_rate());
+}
+
+static JSValue js_set_cursor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_set_cursor(arg_i32(ctx, argc, argv, 0));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_clipboard_set_text(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *text = arg_str(ctx, argc, argv, 0, "");
+    int result = hollow_clipboard_set_text(text);
+    free_str(ctx, text, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_clipboard_get_text(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    int required = hollow_clipboard_get_text(NULL, 0);
+    if (required <= 0 || required > (1 << 20)) return JS_NULL;
+    char *buffer = (char *)malloc((size_t)required);
+    if (!buffer) return JS_NULL;
+    int written = hollow_clipboard_get_text(buffer, required);
+    JSValue result = JS_NULL;
+    if (written > 0) {
+        size_t length = (size_t)written;
+        if (length > (size_t)required) length = (size_t)required;
+        if (length > 0 && buffer[length - 1] == '\0') length--;
+        result = JS_NewStringLen(ctx, buffer, length);
+    }
+    free(buffer);
+    return result;
+}
+
+static JSValue js_pick_folder(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    char *buffer = (char *)malloc(HOLLOW_FOLDER_BUFFER);
+    if (!buffer) return JS_NULL;
+    buffer[0] = '\0';
+    int ok = hollow_pick_folder(buffer, HOLLOW_FOLDER_BUFFER);
+    JSValue result = JS_NULL;
+    if (ok) {
+        buffer[HOLLOW_FOLDER_BUFFER - 1] = '\0';
+        result = JS_NewString(ctx, buffer);
+    }
+    free(buffer);
+    return result;
+}
+
+static JSValue js_open_file_dialog(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *title = arg_str(ctx, argc, argv, 0, "");
+    const char *filters = arg_str(ctx, argc, argv, 1, "");
+    char *buffer = (char *)malloc(HOLLOW_FOLDER_BUFFER);
+    if (!buffer) {
+        free_str(ctx, filters, "");
+        free_str(ctx, title, "");
+        return JS_NULL;
+    }
+    buffer[0] = '\0';
+    int ok = hollow_open_file_dialog(buffer, HOLLOW_FOLDER_BUFFER, title, filters);
+    free_str(ctx, filters, "");
+    free_str(ctx, title, "");
+    JSValue result = JS_NULL;
+    if (ok) {
+        buffer[HOLLOW_FOLDER_BUFFER - 1] = '\0';
+        result = JS_NewString(ctx, buffer);
+    }
+    free(buffer);
+    return result;
+}
+
+static JSValue js_save_file_dialog(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *title = arg_str(ctx, argc, argv, 0, "");
+    const char *default_name = arg_str(ctx, argc, argv, 1, "");
+    const char *filters = arg_str(ctx, argc, argv, 2, "");
+    char *buffer = (char *)malloc(HOLLOW_FOLDER_BUFFER);
+    if (!buffer) {
+        free_str(ctx, filters, "");
+        free_str(ctx, default_name, "");
+        free_str(ctx, title, "");
+        return JS_NULL;
+    }
+    buffer[0] = '\0';
+    int ok = hollow_save_file_dialog(buffer, HOLLOW_FOLDER_BUFFER, title, default_name, filters);
+    free_str(ctx, filters, "");
+    free_str(ctx, default_name, "");
+    free_str(ctx, title, "");
+    JSValue result = JS_NULL;
+    if (ok) {
+        buffer[HOLLOW_FOLDER_BUFFER - 1] = '\0';
+        result = JS_NewString(ctx, buffer);
+    }
+    free(buffer);
+    return result;
+}
+
+static JSValue js_notify(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *title = arg_str(ctx, argc, argv, 0, "");
+    const char *body = arg_str(ctx, argc, argv, 1, "");
+    int result = hollow_notify(title, body);
+    free_str(ctx, body, "");
+    free_str(ctx, title, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_tray_show(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *tooltip = arg_str(ctx, argc, argv, 0, "");
+    const char *icon_path = arg_str(ctx, argc, argv, 1, "");
+    int result = hollow_tray_show(tooltip, icon_path);
+    free_str(ctx, icon_path, "");
+    free_str(ctx, tooltip, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_tray_hide(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_tray_hide();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_tray_get_event(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_tray_get_event());
+}
+
+/* ---------------------------------------------------------------
+   __hollowNative: window fullscreen
+   --------------------------------------------------------------- */
+
+static JSValue js_set_fullscreen(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    return JS_NewInt32(ctx, hollow_set_fullscreen(arg_i32(ctx, argc, argv, 0)));
+}
+
+static JSValue js_is_fullscreen(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_is_fullscreen());
+}
+
+/* ---------------------------------------------------------------
+   __hollowNative: native media playback
+   --------------------------------------------------------------- */
+
+static JSValue js_media_create(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *src = arg_str(ctx, argc, argv, 1, "");
+    int result = hollow_media_create(
+        arg_i32(ctx, argc, argv, 0), src,
+        arg_i32(ctx, argc, argv, 2), arg_i32(ctx, argc, argv, 3),
+        arg_i32(ctx, argc, argv, 4),
+        (float)arg_f64(ctx, argc, argv, 5), (float)arg_f64(ctx, argc, argv, 6));
+    free_str(ctx, src, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_media_destroy(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_media_destroy(arg_i32(ctx, argc, argv, 0));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_media_play(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_media_play(arg_i32(ctx, argc, argv, 0));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_media_pause(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_media_pause(arg_i32(ctx, argc, argv, 0));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_media_stop(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_media_stop(arg_i32(ctx, argc, argv, 0));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_media_seek(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_media_seek(arg_i32(ctx, argc, argv, 0), (float)arg_f64(ctx, argc, argv, 1));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_media_set_volume(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_media_set_volume(arg_i32(ctx, argc, argv, 0), (float)arg_f64(ctx, argc, argv, 1));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_media_set_muted(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_media_set_muted(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_media_set_loop(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_media_set_loop(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_media_get_status(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    char buffer[2048];
+    buffer[0] = '\0';
+    if (!hollow_media_get_status(arg_i32(ctx, argc, argv, 0), buffer, (int)sizeof(buffer)))
+        return JS_NULL;
+    buffer[sizeof(buffer) - 1] = '\0';
+    return JS_NewString(ctx, buffer);
+}
+
+static JSValue js_media_draw(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_media_draw(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1),
+                      arg_i32(ctx, argc, argv, 2), arg_i32(ctx, argc, argv, 3),
+                      arg_i32(ctx, argc, argv, 4));
+    return JS_UNDEFINED;
+}
+
+/* ---------------------------------------------------------------
+   __hollowNative: command queue
+   --------------------------------------------------------------- */
+
+static JSValue js_clear_commands(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_clear_commands();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_dropped_commands(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_dropped_commands());
+}
+
+static JSValue js_set_clip(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_set_clip(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1),
+                    arg_i32(ctx, argc, argv, 2), arg_i32(ctx, argc, argv, 3));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_set_clip_round_rect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_set_clip_round_rect(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1),
+                               arg_i32(ctx, argc, argv, 2), arg_i32(ctx, argc, argv, 3),
+                               arg_i32(ctx, argc, argv, 4));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_clear_clip(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_clear_clip();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_set_transform(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_set_transform((float)arg_f64(ctx, argc, argv, 0), (float)arg_f64(ctx, argc, argv, 1),
+                         (float)arg_f64(ctx, argc, argv, 2), (float)arg_f64(ctx, argc, argv, 3),
+                         (float)arg_f64(ctx, argc, argv, 4), (float)arg_f64(ctx, argc, argv, 5));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_fill_rect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_fill_rect(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1),
+                     arg_i32(ctx, argc, argv, 2), arg_i32(ctx, argc, argv, 3),
+                     arg_i32(ctx, argc, argv, 4));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_fill_gradient_rect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_fill_gradient_rect(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1),
+                              arg_i32(ctx, argc, argv, 2), arg_i32(ctx, argc, argv, 3),
+                              arg_i32(ctx, argc, argv, 4), arg_i32(ctx, argc, argv, 5),
+                              arg_i32(ctx, argc, argv, 6));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_fill_round_rect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_fill_round_rect(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1),
+                           arg_i32(ctx, argc, argv, 2), arg_i32(ctx, argc, argv, 3),
+                           arg_i32(ctx, argc, argv, 4), arg_i32(ctx, argc, argv, 5),
+                           arg_i32(ctx, argc, argv, 6), arg_i32(ctx, argc, argv, 7));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_fill_shadow(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_fill_shadow(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1),
+                       arg_i32(ctx, argc, argv, 2), arg_i32(ctx, argc, argv, 3),
+                       arg_i32(ctx, argc, argv, 4), arg_i32(ctx, argc, argv, 5),
+                       arg_i32(ctx, argc, argv, 6), arg_i32(ctx, argc, argv, 7),
+                       arg_i32(ctx, argc, argv, 8), arg_i32(ctx, argc, argv, 9),
+                       arg_i32(ctx, argc, argv, 10));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_draw_text(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *text = arg_str(ctx, argc, argv, 2, "");
+    hollow_draw_text(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1), text,
+                     arg_i32(ctx, argc, argv, 3), arg_i32(ctx, argc, argv, 4),
+                     arg_i32(ctx, argc, argv, 5));
+    free_str(ctx, text, "");
+    return JS_UNDEFINED;
+}
+
+static JSValue js_draw_image_file(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *path = arg_str(ctx, argc, argv, 4, "");
+    hollow_draw_image_file(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1),
+                           arg_i32(ctx, argc, argv, 2), arg_i32(ctx, argc, argv, 3), path);
+    free_str(ctx, path, "");
+    return JS_UNDEFINED;
+}
+
+static JSValue js_measure_text(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *text = arg_str(ctx, argc, argv, 0, "");
+    int width = hollow_measure_text(text, arg_i32(ctx, argc, argv, 1));
+    free_str(ctx, text, "");
+    return JS_NewInt32(ctx, width);
+}
+
+/* ---------------------------------------------------------------
+   __hollowNative: pointer, scroll, keyboard
+   --------------------------------------------------------------- */
+
+#define JS_I32_GETTER(fn_name, c_name) \
+    static JSValue fn_name(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) { \
+        (void)this_val; (void)argc; (void)argv; return JS_NewInt32(ctx, c_name()); }
+
+#define JS_VOID_CALL(fn_name, c_name) \
+    static JSValue fn_name(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) { \
+        (void)this_val; (void)argc; (void)argv; c_name(); return JS_UNDEFINED; }
+
+JS_I32_GETTER(js_has_click, hollow_has_click)
+JS_I32_GETTER(js_get_click_x, hollow_get_click_x)
+JS_I32_GETTER(js_get_click_y, hollow_get_click_y)
+JS_VOID_CALL(js_clear_click, hollow_clear_click)
+JS_I32_GETTER(js_is_mouse_down, hollow_is_mouse_down)
+JS_I32_GETTER(js_has_mouse_move, hollow_has_mouse_move)
+JS_I32_GETTER(js_get_mouse_x, hollow_get_mouse_x)
+JS_I32_GETTER(js_get_mouse_y, hollow_get_mouse_y)
+JS_VOID_CALL(js_clear_mouse_move, hollow_clear_mouse_move)
+JS_I32_GETTER(js_has_scroll, hollow_has_scroll)
+JS_I32_GETTER(js_get_scroll_delta, hollow_get_scroll_delta)
+JS_I32_GETTER(js_get_scroll_x, hollow_get_scroll_x)
+JS_I32_GETTER(js_get_scroll_y, hollow_get_scroll_y)
+JS_I32_GETTER(js_has_key_event, hollow_has_key_event)
+JS_I32_GETTER(js_get_key_event_type, hollow_get_key_event_type)
+JS_I32_GETTER(js_get_key_event_key_code, hollow_get_key_event_key_code)
+JS_I32_GETTER(js_get_key_event_modifiers, hollow_get_key_event_modifiers)
+JS_I32_GETTER(js_get_key_event_repeat, hollow_get_key_event_repeat)
+JS_I32_GETTER(js_get_key_event_codepoint, hollow_get_key_event_codepoint)
+JS_VOID_CALL(js_pop_key_event, hollow_pop_key_event)
+JS_I32_GETTER(js_get_dropped_key_events, hollow_get_dropped_key_events)
+
+/* ---------------------------------------------------------------
+   __hollowHost: timers, clock, log
+   --------------------------------------------------------------- */
+
+static void free_timer(HollowQuickJs *rt, HollowTimer *timer) {
+    if (!timer) return;
+    if (timer->active) JS_FreeValue(rt->ctx, timer->callback);
+    timer->active = 0;
+    timer->callback = JS_UNDEFINED;
+}
+
+static JSValue js_host_now(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    HollowQuickJs *rt = rt_from(ctx);
+    return JS_NewFloat64(ctx, (double)(rt ? rt->now_ms : 0));
+}
+
+static JSValue js_host_set_timeout(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    if (!rt) return JS_ThrowInternalError(ctx, "Hollow host is not initialized");
+    if (argc < 1 || !JS_IsFunction(ctx, argv[0])) {
+        return JS_ThrowTypeError(ctx, "setTimeout requires a callback function");
+    }
+    double delay = arg_f64(ctx, argc, argv, 1);
+    if (!(delay >= 0)) delay = 0;           /* also catches NaN */
+    if (delay > 3600000) delay = 3600000;
+
+    HollowTimer *slot = NULL;
+    if (rt->timer_count < HOLLOW_MAX_TIMERS) {
+        slot = (HollowTimer *)calloc(1, sizeof(HollowTimer));
+        if (slot) rt->timer_count++;
+    }
+    if (!slot) {
+        for (HollowTimer *t = rt->timers; t; t = t->next) {
+            if (!t->active) { slot = t; break; }
+        }
+    }
+    if (!slot) return JS_ThrowInternalError(ctx, "Hollow: too many active timers");
+
+    int id = rt->next_timer_id++;
+    if (rt->next_timer_id <= 0) rt->next_timer_id = 1;
+    slot->id = id;
+    slot->active = 1;
+    slot->due_ms = rt->now_ms + (long long)(delay + 0.5);
+    slot->callback = JS_DupValue(ctx, argv[0]);
+    /* Link freshly allocated slots at the head; reused slots are already linked. */
+    int linked = 0;
+    for (HollowTimer *t = rt->timers; t; t = t->next) { if (t == slot) { linked = 1; break; } }
+    if (!linked) { slot->next = rt->timers; rt->timers = slot; }
+    return JS_NewInt32(ctx, id);
+}
+
+static JSValue js_host_clear_timeout(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    if (!rt) return JS_UNDEFINED;
+    int id = arg_i32(ctx, argc, argv, 0);
+    for (HollowTimer *t = rt->timers; t; t = t->next) {
+        if (t->active && t->id == id) { free_timer(rt, t); break; }
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue js_host_log(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    const char *message = arg_str(ctx, argc, argv, 0, "");
+    rt_log(rt, message);
+    free_str(ctx, message, "");
+    return JS_UNDEFINED;
+}
+
+/* ---------------------------------------------------------------
+   Bridge installation
+   --------------------------------------------------------------- */
+
+static void add_fn(JSContext *ctx, JSValue obj, const char *name, JSCFunction *fn, int length) {
+    JS_SetPropertyStr(ctx, obj, name, JS_NewCFunction(ctx, fn, name, length));
+}
+
+static void install_native(JSContext *ctx) {
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue native = JS_NewObject(ctx);
+
+    add_fn(ctx, native, "hollow_css_reset", js_css_reset, 0);
+    add_fn(ctx, native, "hollow_css_clear_stylesheets", js_css_clear_stylesheets, 0);
+    add_fn(ctx, native, "hollow_css_reset_tree", js_css_reset_tree, 0);
+    add_fn(ctx, native, "hollow_css_add_stylesheet", js_css_add_stylesheet, 1);
+    add_fn(ctx, native, "hollow_css_set_viewport", js_css_set_viewport, 2);
+    add_fn(ctx, native, "hollow_css_begin_tree", js_css_begin_tree, 1);
+    add_fn(ctx, native, "hollow_css_set_node", js_css_set_node, 6);
+    add_fn(ctx, native, "hollow_css_set_attribute", js_css_set_attribute, 3);
+    add_fn(ctx, native, "hollow_css_set_text_content", js_css_set_text_content, 2);
+    add_fn(ctx, native, "hollow_css_compute", js_css_compute, 0);
+    add_fn(ctx, native, "hollow_css_get_node_count", js_css_get_node_count, 0);
+    add_fn(ctx, native, "hollow_css_get_property", js_css_get_property, 2);
+    add_fn(ctx, native, "hollow_css_get_computed_style", js_css_get_computed_style, 1);
+    add_fn(ctx, native, "hollow_css_get_applied_style", js_css_get_applied_style, 1);
+    add_fn(ctx, native, "hollow_css_get_diagnostic", js_css_get_diagnostic, 0);
+
+    add_fn(ctx, native, "hollow_create_window", js_create_window, 2);
+    add_fn(ctx, native, "hollow_poll_events", js_poll_events, 0);
+    add_fn(ctx, native, "hollow_close_window", js_close_window, 0);
+    add_fn(ctx, native, "hollow_set_fullscreen", js_set_fullscreen, 1);
+    add_fn(ctx, native, "hollow_is_fullscreen", js_is_fullscreen, 0);
+    add_fn(ctx, native, "hollow_get_client_width", js_get_client_width, 0);
+    add_fn(ctx, native, "hollow_get_client_height", js_get_client_height, 0);
+    add_fn(ctx, native, "hollow_consume_resized", js_consume_resized, 0);
+    add_fn(ctx, native, "hollow_request_redraw", js_request_redraw, 0);
+    add_fn(ctx, native, "hollow_request_redraw_rect", js_request_redraw_rect, 4);
+    add_fn(ctx, native, "hollow_get_scale_factor", js_get_scale_factor, 0);
+    add_fn(ctx, native, "hollow_get_refresh_rate", js_get_refresh_rate, 0);
+    add_fn(ctx, native, "hollow_set_cursor", js_set_cursor, 1);
+
+    add_fn(ctx, native, "hollow_clipboard_set_text", js_clipboard_set_text, 1);
+    add_fn(ctx, native, "hollow_clipboard_get_text", js_clipboard_get_text, 0);
+    add_fn(ctx, native, "hollow_pick_folder", js_pick_folder, 0);
+    add_fn(ctx, native, "hollow_open_file_dialog", js_open_file_dialog, 2);
+    add_fn(ctx, native, "hollow_save_file_dialog", js_save_file_dialog, 3);
+    add_fn(ctx, native, "hollow_notify", js_notify, 2);
+    add_fn(ctx, native, "hollow_tray_show", js_tray_show, 2);
+    add_fn(ctx, native, "hollow_tray_hide", js_tray_hide, 0);
+    add_fn(ctx, native, "hollow_tray_get_event", js_tray_get_event, 0);
+
+    add_fn(ctx, native, "hollow_media_create", js_media_create, 7);
+    add_fn(ctx, native, "hollow_media_destroy", js_media_destroy, 1);
+    add_fn(ctx, native, "hollow_media_play", js_media_play, 1);
+    add_fn(ctx, native, "hollow_media_pause", js_media_pause, 1);
+    add_fn(ctx, native, "hollow_media_stop", js_media_stop, 1);
+    add_fn(ctx, native, "hollow_media_seek", js_media_seek, 2);
+    add_fn(ctx, native, "hollow_media_set_volume", js_media_set_volume, 2);
+    add_fn(ctx, native, "hollow_media_set_muted", js_media_set_muted, 2);
+    add_fn(ctx, native, "hollow_media_set_loop", js_media_set_loop, 2);
+    add_fn(ctx, native, "hollow_media_get_status", js_media_get_status, 1);
+    add_fn(ctx, native, "hollow_media_draw", js_media_draw, 5);
+
+    add_fn(ctx, native, "hollow_clear_commands", js_clear_commands, 0);
+    add_fn(ctx, native, "hollow_dropped_commands", js_dropped_commands, 0);
+    add_fn(ctx, native, "hollow_set_clip", js_set_clip, 4);
+    add_fn(ctx, native, "hollow_set_clip_round_rect", js_set_clip_round_rect, 5);
+    add_fn(ctx, native, "hollow_clear_clip", js_clear_clip, 0);
+    add_fn(ctx, native, "hollow_set_transform", js_set_transform, 6);
+    add_fn(ctx, native, "hollow_fill_rect", js_fill_rect, 5);
+    add_fn(ctx, native, "hollow_fill_gradient_rect", js_fill_gradient_rect, 7);
+    add_fn(ctx, native, "hollow_fill_round_rect", js_fill_round_rect, 8);
+    add_fn(ctx, native, "hollow_fill_shadow", js_fill_shadow, 11);
+    add_fn(ctx, native, "hollow_draw_text", js_draw_text, 6);
+    add_fn(ctx, native, "hollow_draw_image_file", js_draw_image_file, 5);
+    add_fn(ctx, native, "hollow_measure_text", js_measure_text, 2);
+
+    add_fn(ctx, native, "hollow_has_click", js_has_click, 0);
+    add_fn(ctx, native, "hollow_get_click_x", js_get_click_x, 0);
+    add_fn(ctx, native, "hollow_get_click_y", js_get_click_y, 0);
+    add_fn(ctx, native, "hollow_clear_click", js_clear_click, 0);
+    add_fn(ctx, native, "hollow_is_mouse_down", js_is_mouse_down, 0);
+    add_fn(ctx, native, "hollow_has_mouse_move", js_has_mouse_move, 0);
+    add_fn(ctx, native, "hollow_get_mouse_x", js_get_mouse_x, 0);
+    add_fn(ctx, native, "hollow_get_mouse_y", js_get_mouse_y, 0);
+    add_fn(ctx, native, "hollow_clear_mouse_move", js_clear_mouse_move, 0);
+    add_fn(ctx, native, "hollow_has_scroll", js_has_scroll, 0);
+    add_fn(ctx, native, "hollow_get_scroll_delta", js_get_scroll_delta, 0);
+    add_fn(ctx, native, "hollow_get_scroll_x", js_get_scroll_x, 0);
+    add_fn(ctx, native, "hollow_get_scroll_y", js_get_scroll_y, 0);
+
+    add_fn(ctx, native, "hollow_has_key_event", js_has_key_event, 0);
+    add_fn(ctx, native, "hollow_get_key_event_type", js_get_key_event_type, 0);
+    add_fn(ctx, native, "hollow_get_key_event_key_code", js_get_key_event_key_code, 0);
+    add_fn(ctx, native, "hollow_get_key_event_modifiers", js_get_key_event_modifiers, 0);
+    add_fn(ctx, native, "hollow_get_key_event_repeat", js_get_key_event_repeat, 0);
+    add_fn(ctx, native, "hollow_get_key_event_codepoint", js_get_key_event_codepoint, 0);
+    add_fn(ctx, native, "hollow_pop_key_event", js_pop_key_event, 0);
+    add_fn(ctx, native, "hollow_get_dropped_key_events", js_get_dropped_key_events, 0);
+
+    JS_SetPropertyStr(ctx, global, "__hollowNative", native);
+    JS_FreeValue(ctx, global);
+}
+
+static void install_host(JSContext *ctx, const char *platform) {
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue host = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, host, "platform", JS_NewString(ctx, platform ? platform : "unknown"));
+    add_fn(ctx, host, "setTimeout", js_host_set_timeout, 2);
+    add_fn(ctx, host, "clearTimeout", js_host_clear_timeout, 1);
+    add_fn(ctx, host, "log", js_host_log, 1);
+    add_fn(ctx, host, "now", js_host_now, 0);
+    JS_SetPropertyStr(ctx, global, "__hollowHost", host);
+    JS_FreeValue(ctx, global);
+}
+
+/* ---------------------------------------------------------------
+   Public API
+   --------------------------------------------------------------- */
+
+HollowQuickJs *hollow_quickjs_create(
+    const char *platform, HollowQuickJsLogFn log_fn, void *log_user)
+{
+    HollowQuickJs *rt = (HollowQuickJs *)calloc(1, sizeof(HollowQuickJs));
+    if (!rt) return NULL;
+    rt->log_fn = log_fn;
+    rt->log_user = log_user;
+    rt->next_timer_id = 1;
+
+    rt->js_rt = JS_NewRuntime();
+    if (!rt->js_rt) { free(rt); return NULL; }
+    /* Keep the runtime's own memory bounded on mobile; bundles are small. */
+    JS_SetMemoryLimit(rt->js_rt, 64 * 1024 * 1024);
+    JS_SetMaxStackSize(rt->js_rt, 2 * 1024 * 1024);
+
+    rt->ctx = JS_NewContext(rt->js_rt);
+    if (!rt->ctx) {
+        JS_FreeRuntime(rt->js_rt);
+        free(rt);
+        return NULL;
+    }
+    JS_SetContextOpaque(rt->ctx, rt);
+
+    install_native(rt->ctx);
+    install_host(rt->ctx, platform);
+    return rt;
+}
+
+void hollow_quickjs_destroy(HollowQuickJs *rt) {
+    if (!rt) return;
+    rt->destroyed = 1;
+    for (HollowTimer *t = rt->timers; t;) {
+        HollowTimer *next = t->next;
+        free_timer(rt, t);
+        free(t);
+        t = next;
+    }
+    rt->timers = NULL;
+    rt->timer_count = 0;
+
+    if (rt->ctx) {
+        JS_FreeContext(rt->ctx);
+        rt->ctx = NULL;
+    }
+    if (rt->js_rt) {
+        JS_FreeRuntime(rt->js_rt);
+        rt->js_rt = NULL;
+    }
+    free(rt);
+}
+
+int hollow_quickjs_eval(
+    HollowQuickJs *rt, const char *source, size_t length, const char *filename)
+{
+    if (!rt || !rt->ctx || !source) return 0;
+    JSValue value = JS_Eval(rt->ctx, source, length, filename ? filename : "<hollow-app>",
+                            JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(value)) {
+        report_exception(rt->ctx, rt);
+        return 0;
+    }
+    JS_FreeValue(rt->ctx, value);
+    /* Run promise reactions scheduled by top-level code (for example an async
+     * launchApp() that awaits initNative() before creating its window). */
+    int guard = 0;
+    int err = 0;
+    JSContext *ctx1 = NULL;
+    while (guard++ < 256 && (err = JS_ExecutePendingJob(rt->js_rt, &ctx1)) > 0) {
+        /* jobs ran */
+    }
+    if (err < 0) {
+        report_exception(ctx1 ? ctx1 : rt->ctx, rt);
+        return 0;
+    }
+    return 1;
+}
+
+int hollow_quickjs_pump(HollowQuickJs *rt, long long now_ms) {
+    if (!rt || !rt->ctx) return 0;
+    if (now_ms > rt->now_ms) rt->now_ms = now_ms;
+
+    int ran = 0;
+    for (int guard = 0; guard < HOLLOW_MAX_CALLBACKS_PER_PUMP; guard++) {
+        int did_work = 0;
+
+        /* 1. Drain promise / microtask jobs first. */
+        for (;;) {
+            JSContext *ctx1 = NULL;
+            int err = JS_ExecutePendingJob(rt->js_rt, &ctx1);
+            if (err > 0) { did_work = 1; ran++; continue; }
+            if (err < 0) { report_exception(ctx1 ? ctx1 : rt->ctx, rt); did_work = 1; }
+            break;
+        }
+
+        /* 2. Run the earliest timer that is due. */
+        HollowTimer *best = NULL;
+        for (HollowTimer *t = rt->timers; t; t = t->next) {
+            if (!t->active || t->due_ms > rt->now_ms) continue;
+            if (!best || t->due_ms < best->due_ms || (t->due_ms == best->due_ms && t->id < best->id)) {
+                best = t;
+            }
+        }
+        if (best) {
+            JSValue callback = best->callback;      /* transfer ownership to the call */
+            best->active = 0;
+            best->callback = JS_UNDEFINED;
+            JSValue result = JS_Call(rt->ctx, callback, JS_UNDEFINED, 0, NULL);
+            JS_FreeValue(rt->ctx, callback);
+            if (JS_IsException(result)) {
+                report_exception(rt->ctx, rt);
+            } else {
+                JS_FreeValue(rt->ctx, result);
+            }
+            did_work = 1;
+            ran++;
+        }
+
+        if (!did_work) break;
+    }
+    return ran;
+}
+
+int hollow_quickjs_has_pending(HollowQuickJs *rt) {
+    if (!rt || !rt->ctx) return 0;
+    if (JS_IsJobPending(rt->js_rt)) return 1;
+    for (HollowTimer *t = rt->timers; t; t = t->next) {
+        if (t->active) return 1;
+    }
+    return 0;
+}
+
+long long hollow_quickjs_next_timeout(HollowQuickJs *rt) {
+    if (!rt) return -1;
+    long long earliest = -1;
+    for (HollowTimer *t = rt->timers; t; t = t->next) {
+        if (!t->active) continue;
+        if (earliest < 0 || t->due_ms < earliest) earliest = t->due_ms;
+    }
+    return earliest;
+}

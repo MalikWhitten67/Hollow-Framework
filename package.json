@@ -1,0 +1,58 @@
+{
+  "name": "@vaderjs/hollow",
+  "version": "0.1.0",
+  "description": "A native desktop UI runtime for Bun and TypeScript.",
+  "type": "module",
+  "main": "./index.ts",
+  "module": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": {
+      "types": "./index.ts",
+      "import": "./index.ts"
+    },
+    "./jsx-runtime": {
+      "types": "./runtime/jsx-runtime.ts",
+      "import": "./runtime/jsx-runtime.ts"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./runtime/jsx-runtime.ts",
+      "import": "./runtime/jsx-runtime.ts"
+    }
+  },
+  "peerDependencies": {
+    "bun-types": ">=1.1.0"
+  },
+  "devDependencies": {
+    "bun-types": "latest",
+    "typescript": "^5.7.0"
+  },
+  "hollow": {
+    "entry": "demo/app.tsx",
+    "name": "HollowDemo",
+    "appName": "Hollow Demo"
+  },
+  "bin": {
+    "hollow": "./scripts/cli.ts",
+    "create-hollow-app": "./scripts/create-app.ts"
+  },
+  "scripts": {
+    "build": "bun run scripts/build.ts",
+    "build:android": "bun run scripts/build.ts --platform=android",
+    "create-app": "bun run scripts/create-app.ts",
+    "demo": "bun run demo/app.tsx",
+    "dev": "bun run scripts/dev.ts",
+    "hollow": "bun run scripts/cli.ts",
+    "package": "bun run scripts/installers.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "test:all": "bun run typecheck && bun test"
+  },
+  "files": [
+    "index.ts",
+    "runtime",
+    "Core",
+    "scripts",
+    "README.md"
+  ]
+}

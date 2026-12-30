@@ -1,0 +1,285 @@
+#include "../hollow.h"
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+#define MAX_COMMANDS 16384
+#define MAX_TEXT_BYTES 1024
+#define MAX_KEY_EVENTS 256
+
+typedef struct HollowKeyEvent {
+    int type;
+    int key_code;
+    int modifiers;
+    int repeat;
+    unsigned int codepoint;
+} HollowKeyEvent;
+
+static HollowKeyEvent key_events[MAX_KEY_EVENTS];
+static int key_event_read = 0;
+static int key_event_write = 0;
+static int key_event_count = 0;
+static int dropped_key_events = 0;
+
+static HollowCommand *commands = NULL;
+static int command_cap = 0;
+static int command_count = 0;
+static int dropped_commands = 0;
+static float transform_matrix[6] = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+static int transform_active = 0;
+
+static HollowCommand *alloc_command(void) {
+    if (command_count >= MAX_COMMANDS) { dropped_commands++; return NULL; }
+    if (command_count >= command_cap) {
+        int next_cap = command_cap > 0 ? command_cap * 2 : 512;
+        if (next_cap > MAX_COMMANDS) next_cap = MAX_COMMANDS;
+        HollowCommand *grown = (HollowCommand *)realloc(commands, (size_t)next_cap * sizeof(HollowCommand));
+        if (!grown) { dropped_commands++; return NULL; }
+        commands = grown;
+        command_cap = next_cap;
+    }
+    HollowCommand *c = &commands[command_count++];
+    memset(c, 0, sizeof(*c));
+    if (transform_active) {
+        c->has_transform = 1;
+        memcpy(c->transform, transform_matrix, sizeof(c->transform));
+    }
+    return c;
+}
+
+static int clip_x = 0, clip_y = 0, clip_w = 0, clip_h = 0;
+static int clip_radius = 0;
+
+static int click_pending = 0, click_x = 0, click_y = 0;
+static int mouse_down = 0, mouse_move_pending = 0, mouse_x = 0, mouse_y = 0;
+static int scroll_pending = 0, scroll_delta = 0, scroll_x = 0, scroll_y = 0;
+static int resized_flag = 0;
+static int cursor_type = 0;
+static float dpi_scale = 1.0f;
+
+/* Internal accessors for platform backends */
+int  hollow_cmd_count(void) { return command_count; }
+HollowCommand *hollow_cmd_at(int i) { return &commands[i]; }
+float hollow_platform_get_dpi_scale(void) { return dpi_scale; }
+void hollow_platform_set_dpi_scale(float s) { dpi_scale = s; }
+int hollow_platform_get_cursor_type(void) { return cursor_type; }
+void hollow_platform_set_cursor_type(int t) { cursor_type = t; }
+
+void hollow_platform_push_click(int x, int y) {
+    click_x = x; click_y = y; click_pending = 1; mouse_down = 1;
+}
+void hollow_platform_push_mouse_move(int x, int y) {
+    mouse_x = x; mouse_y = y; mouse_move_pending = 1;
+}
+void hollow_platform_push_mouse_up(void) { mouse_down = 0; }
+void hollow_platform_push_scroll(int x, int y, int delta) {
+    scroll_x = x; scroll_y = y; scroll_delta += delta; scroll_pending = 1;
+}
+void hollow_platform_push_resize(void) { resized_flag = 1; }
+
+void hollow_platform_push_key_event(
+    int type, int key_code, int modifiers, int repeat, unsigned int codepoint)
+{
+    if (key_event_count >= MAX_KEY_EVENTS) {
+        dropped_key_events++;
+        return;
+    }
+
+    HollowKeyEvent *event = &key_events[key_event_write];
+    event->type = type;
+    event->key_code = key_code;
+    event->modifiers = modifiers;
+    event->repeat = repeat;
+    event->codepoint = codepoint;
+
+    key_event_write = (key_event_write + 1) % MAX_KEY_EVENTS;
+    key_event_count++;
+}
+
+static HollowKeyEvent *hollow_peek_key_event(void)
+{
+    return key_event_count > 0 ? &key_events[key_event_read] : NULL;
+}
+
+HOLLOW_EXPORT int hollow_has_key_event(void) {
+    return key_event_count > 0;
+}
+HOLLOW_EXPORT int hollow_get_key_event_type(void) {
+    HollowKeyEvent *e = hollow_peek_key_event(); return e ? e->type : 0;
+}
+HOLLOW_EXPORT int hollow_get_key_event_key_code(void) {
+    HollowKeyEvent *e = hollow_peek_key_event(); return e ? e->key_code : 0;
+}
+HOLLOW_EXPORT int hollow_get_key_event_modifiers(void) {
+    HollowKeyEvent *e = hollow_peek_key_event(); return e ? e->modifiers : 0;
+}
+HOLLOW_EXPORT int hollow_get_key_event_repeat(void) {
+    HollowKeyEvent *e = hollow_peek_key_event(); return e ? e->repeat : 0;
+}
+HOLLOW_EXPORT int hollow_get_key_event_codepoint(void) {
+    HollowKeyEvent *e = hollow_peek_key_event(); return e ? (int)e->codepoint : 0;
+}
+HOLLOW_EXPORT void hollow_pop_key_event(void) {
+    if (key_event_count <= 0) return;
+    key_event_read = (key_event_read + 1) % MAX_KEY_EVENTS;
+    key_event_count--;
+}
+HOLLOW_EXPORT int hollow_get_dropped_key_events(void) {
+    return dropped_key_events;
+}
+
+HOLLOW_EXPORT void hollow_clear_commands(void) {
+    command_count = 0;
+    dropped_commands = 0;
+    transform_active = 0;
+    transform_matrix[0] = 1.0f; transform_matrix[1] = 0.0f; transform_matrix[2] = 0.0f;
+    transform_matrix[3] = 1.0f; transform_matrix[4] = 0.0f; transform_matrix[5] = 0.0f;
+}
+HOLLOW_EXPORT int hollow_dropped_commands(void) { return dropped_commands; }
+
+HOLLOW_EXPORT void hollow_set_clip(int x, int y, int w, int h) {
+    clip_x = x; clip_y = y; clip_w = w; clip_h = h; clip_radius = 0;
+}
+HOLLOW_EXPORT void hollow_set_clip_round_rect(int x, int y, int w, int h, int radius) {
+    clip_x = x; clip_y = y; clip_w = w; clip_h = h;
+    clip_radius = radius > 0 ? radius : 0;
+}
+HOLLOW_EXPORT void hollow_clear_clip(void) {
+    clip_x = clip_y = clip_w = clip_h = 0;
+    clip_radius = 0;
+}
+
+HOLLOW_EXPORT void hollow_set_transform(float a, float b, float c, float d, float e, float f) {
+    transform_active = 0;
+    transform_matrix[0] = 1.0f; transform_matrix[1] = 0.0f; transform_matrix[2] = 0.0f;
+    transform_matrix[3] = 1.0f; transform_matrix[4] = 0.0f; transform_matrix[5] = 0.0f;
+    if (a == 1.0f && b == 0.0f && c == 0.0f && d == 1.0f && e == 0.0f && f == 0.0f)
+        return;
+    transform_matrix[0] = a; transform_matrix[1] = b; transform_matrix[2] = c;
+    transform_matrix[3] = d; transform_matrix[4] = e; transform_matrix[5] = f;
+    transform_active = 1;
+}
+
+HOLLOW_EXPORT void hollow_fill_rect(int x, int y, int w, int h, int color) {
+    HollowCommand *c = alloc_command();
+    if (!c) return;
+    c->type = HOLLOW_CMD_RECT;
+    c->x = x; c->y = y; c->width = w; c->height = h;
+    c->color = color;
+    c->clip_x = clip_x; c->clip_y = clip_y; c->clip_w = clip_w; c->clip_h = clip_h;
+    c->clip_radius = clip_radius;
+}
+
+HOLLOW_EXPORT void hollow_fill_gradient_rect(int x, int y, int w, int h, int from, int to, int vertical) {
+    HollowCommand *c = alloc_command();
+    if (!c) return;
+    c->type = HOLLOW_CMD_GRADIENT;
+    c->x = x; c->y = y; c->width = w; c->height = h;
+    c->color = from; c->border_color = to; c->border_width = vertical ? 1 : 0;
+    c->clip_x = clip_x; c->clip_y = clip_y; c->clip_w = clip_w; c->clip_h = clip_h;
+    c->clip_radius = clip_radius;
+}
+
+HOLLOW_EXPORT void hollow_fill_round_rect(
+    int x, int y, int w, int h, int color,
+    int radius, int border_width, int border_color)
+{
+    HollowCommand *c = alloc_command();
+    if (!c) return;
+    c->type = HOLLOW_CMD_ROUNDRECT;
+    c->x = x; c->y = y; c->width = w; c->height = h;
+    c->color = color;
+    c->border_radius = radius;
+    c->border_width = border_width;
+    c->border_color = border_color;
+    c->clip_x = clip_x; c->clip_y = clip_y; c->clip_w = clip_w; c->clip_h = clip_h;
+    c->clip_radius = clip_radius;
+}
+
+HOLLOW_EXPORT void hollow_fill_shadow(
+    int x, int y, int w, int h, int radius, int color,
+    int blur, int dx, int dy, int spread, int inset)
+{
+    HollowCommand *c = alloc_command();
+    if (!c) return;
+    c->type = HOLLOW_CMD_SHADOW;
+    c->x = x; c->y = y; c->width = w; c->height = h;
+    c->color = color;
+    c->border_radius = radius;
+    c->shadow_blur = blur > 0 ? blur : 0;
+    c->shadow_dx = dx; c->shadow_dy = dy; c->shadow_spread = spread;
+    c->shadow_inset = inset ? 1 : 0;
+    c->clip_x = clip_x; c->clip_y = clip_y; c->clip_w = clip_w; c->clip_h = clip_h;
+    c->clip_radius = clip_radius;
+}
+
+HOLLOW_EXPORT void hollow_draw_text(
+    int x, int y, const char *text, int font_size, int color, int max_width)
+{
+    if (!text) return;
+    HollowCommand *c = alloc_command();
+    if (!c) return;
+    c->type = HOLLOW_CMD_TEXT;
+    c->x = x; c->y = y;
+    c->font_size = font_size;
+    c->color = color;
+    c->max_width = max_width;
+    c->clip_x = clip_x; c->clip_y = clip_y; c->clip_w = clip_w; c->clip_h = clip_h;
+    c->clip_radius = clip_radius;
+
+    size_t len = strlen(text);
+    if (len >= MAX_TEXT_BYTES) len = MAX_TEXT_BYTES - 1;
+    memcpy(c->text, text, len);
+    c->text[len] = '\0';
+    c->text_utf8_len = (unsigned int)len;
+}
+
+HOLLOW_EXPORT void hollow_draw_image_file(int x, int y, int w, int h, const char *path) {
+    if (!path || !*path || w <= 0 || h <= 0) return;
+    HollowCommand *c = alloc_command();
+    if (!c) return;
+    c->type = HOLLOW_CMD_IMAGE;
+    c->x = x; c->y = y; c->width = w; c->height = h;
+    c->clip_x = clip_x; c->clip_y = clip_y; c->clip_w = clip_w; c->clip_h = clip_h;
+    c->clip_radius = clip_radius;
+    /* The runtime smuggles a paint-stage opacity byte as a trailing
+       "\x1F<alpha 1..255>" suffix (file paths never contain a unit
+       separator). Strip it from the stored path and keep the alpha in
+       c->color: 0 means legacy fully opaque, otherwise the alpha byte. */
+    const char *separator = strchr(path, '\x1F');
+    size_t len = separator ? (size_t)(separator - path) : strlen(path);
+    if (len >= MAX_TEXT_BYTES) len = MAX_TEXT_BYTES - 1;
+    memcpy(c->text, path, len);
+    c->text[len] = '\0';
+    c->text_utf8_len = (unsigned int)len;
+    c->color = 0;
+    if (separator) {
+        int alpha = atoi(separator + 1);
+        if (alpha < 1) alpha = 1;
+        if (alpha > 255) alpha = 255;
+        c->color = alpha;
+    }
+}
+
+HOLLOW_EXPORT int hollow_has_click(void) { return click_pending; }
+HOLLOW_EXPORT int hollow_get_click_x(void) { return (int)(click_x / dpi_scale + 0.5f); }
+HOLLOW_EXPORT int hollow_get_click_y(void) { return (int)(click_y / dpi_scale + 0.5f); }
+HOLLOW_EXPORT void hollow_clear_click(void) { click_pending = 0; }
+
+HOLLOW_EXPORT int hollow_is_mouse_down(void) { return mouse_down; }
+HOLLOW_EXPORT int hollow_has_mouse_move(void) { return mouse_move_pending; }
+HOLLOW_EXPORT int hollow_get_mouse_x(void) { return (int)(mouse_x / dpi_scale + 0.5f); }
+HOLLOW_EXPORT int hollow_get_mouse_y(void) { return (int)(mouse_y / dpi_scale + 0.5f); }
+HOLLOW_EXPORT void hollow_clear_mouse_move(void) { mouse_move_pending = 0; }
+
+HOLLOW_EXPORT int hollow_has_scroll(void) { return scroll_pending; }
+HOLLOW_EXPORT int hollow_get_scroll_delta(void) {
+    int d = scroll_delta; scroll_delta = 0; scroll_pending = 0; return d;
+}
+HOLLOW_EXPORT int hollow_get_scroll_x(void) { return (int)(scroll_x / dpi_scale + 0.5f); }
+HOLLOW_EXPORT int hollow_get_scroll_y(void) { return (int)(scroll_y / dpi_scale + 0.5f); }
+
+HOLLOW_EXPORT float hollow_get_scale_factor(void) { return dpi_scale; }
+HOLLOW_EXPORT int hollow_consume_resized(void) {
+    int r = resized_flag; resized_flag = 0; return r;
+}
