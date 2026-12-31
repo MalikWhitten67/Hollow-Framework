@@ -1,4 +1,4 @@
-# Windows + Linux desktop build and run
+# Windows, Linux + macOS desktop build and run
 
 Hollow's desktop runtime is the same TypeScript runtime the Android POC uses,
 loaded through Bun FFI from one native library per OS:
@@ -7,13 +7,20 @@ loaded through Bun FFI from one native library per OS:
 | --- | --- | --- | --- |
 | Windows | `Core/win32/windows.c` | `dist/HollowDemo.exe` (embeds `Core/build/hollow.dll`) | Win32 GDI / GDI+ |
 | Linux | `Core/linux/linux.c` (+ `linux_media.c`) | `dist/HollowDemo` (embeds `Core/build/libhollow-linux-<arch>.so`) | X11 + Cairo (optional GTK 3 + GIO, GStreamer 1.0) |
+| macOS | `Core/macos/macos.m` | `dist/HollowDemo` (embeds `Core/build/libhollow-darwin-<arch>.dylib`) | AppKit + CoreGraphics |
 
-Both backends `#include` the shared `Core/common/hollow_core.c` (commands,
-input queues, DPI, box-shadow command) and `Core/common/hollow_css.c` (CSS), and
-export the same 114 `hollow_*` functions declared in `Core/hollow.h` and
-requested by `runtime/native-bun.ts` (the newest are `hollow_register_font`
-and `hollow_set_font_family` for custom fonts). They pull in the shared C font
-engine in `Core/common/hollow_font.c` (stb_truetype) through `hollow_core.c`.
+The Windows, Linux and Android backends `#include` the shared
+`Core/common/hollow_core.c` (commands, input queues, DPI, box-shadow command,
+font engine) and `Core/common/hollow_css.c` (CSS). The macOS backend is a
+separate translation unit (`Core/macos/macos.m`, MRC, `-fno-objc-arc`) compiled
+and linked with those two files; it defines only the platform and media
+exports. All four backends export the same 124 `hollow_*` functions declared
+in `Core/hollow.h` and requested by `runtime/native-bun.ts` (the newest group
+covers async pickers, appearance events, soft keyboards, the Android Back
+button, monitors and native plugin modules; older additions include fonts,
+window controls, lifecycle events, drag-and-drop, deep links and clipboard
+images). They pull in the shared C font engine in `Core/common/hollow_font.c`
+(stb_truetype) through `hollow_core.c`.
 
 ## 1. Prerequisites
 
@@ -29,6 +36,11 @@ variable, `gcc` on PATH, then
 `%USERPROFILE%\mingw64\bin\gcc.exe`, `C:\msys64\mingw64\bin\gcc.exe`,
 `C:\msys64\ucrt64\bin\gcc.exe`, `C:\mingw64\bin\gcc.exe`,
 `C:\TDM-GCC-64\bin\gcc.exe`.
+
+**macOS** — the Xcode command line tools (`xcode-select --install`), which provide
+clang and the Cocoa, CoreGraphics and Foundation frameworks, plus Bun 1.1 or
+newer. Build on the Mac with `bun run build` (or `bun run build --platform=darwin`);
+the result is `Core/build/libhollow-darwin-<arch>.dylib` and `dist/HollowDemo`.
 
 **Linux** — a C compiler plus the X11, Cairo, GTK 3 and GStreamer 1.0 development headers:
 
@@ -80,8 +92,11 @@ bun run demo
 
 - `bun run build` detects the app from `package.json` (`"hollow": { "entry",
   "name", "appName" }`; here `demo/app.tsx` → `HollowDemo`), compiles the
-  backend with gcc into `Core/build/`, and compiles a single-file executable
-  into `dist/`: `dist/HollowDemo.exe` on Windows, `dist/HollowDemo` on Linux.
+  backend with gcc or clang into `Core/build/`, and compiles a single-file
+  executable into `dist/`: `dist/HollowDemo.exe` on Windows, `dist/HollowDemo`
+  on Linux and macOS. `--platform=darwin` builds the macOS dylib and
+  executable; `--platform=android` (see `ANDROID-POC.md`) builds the QuickJS
+  bundle and APK.
   The native library is embedded in the executable (Bun renames it to a hashed
   asset), so **`dist/HollowDemo(.exe)` is the only file you need to ship** — copy
   it anywhere and run it. On first launch it extracts the library into the
@@ -377,7 +392,7 @@ On arm64 Linux the output name is `libhollow-linux-aarch64.so`.
 | Open / save file dialogs | `IFileOpenDialog` / `IFileSaveDialog` with title, default name and typed filters | Native GTK 3 `GtkFileChooserDialog` with title, default name (save), overwrite confirmation and typed filters; returns 0 / `null` when GTK 3 is unavailable, there is no display, or the dialog is cancelled |
 | Notifications | `Shell_NotifyIconW` balloon / system toast | `org.freedesktop.Notifications.Notify` on the D-Bus session bus; returns 0 without a session bus or notification service |
 | Audio and video | Media Foundation (`Core/win32/windows_media.c`); audio through the OS mixer, video frames drawn natively (silent) | GStreamer 1.0 (`Core/linux/linux_media.c`, built with `-DHOLLOW_HAVE_GSTREAMER`): `playbin` + `appsink` video frames drawn with Cairo, audio through the default sink (videos keep their audio track); without GStreamer dev headers the player reports an install hint |
-| System tray | `Shell_NotifyIconW` icon with click, right-click, double-click and notification-click events | Stub: no icon, no events (Windows-only) |
+| System tray | `Shell_NotifyIconW` icon with click, right-click, double-click and notification-click events | XEmbed icon docked with the `_NET_SYSTEM_TRAY_S<screen>` manager (returns 0 without a running tray manager); click, double-click and right-click events |
 | Refresh rate | Detected per display | 60 Hz fallback |
 | Drawing | GDI / GDI+, dirty-rect invalidation | Cairo double buffer, one `XPutImage` blit per poll tick |
 
@@ -435,7 +450,12 @@ Notes on the Linux clipboard, dialogs and notifications:
   gstreamer1.0-plugins-good`; Fedora: `gstreamer1 gstreamer1-plugins-base
   gstreamer1-plugins-good`), and invalid sources report the GStreamer error
   message.
-- The system tray is not implemented on Linux; its symbols remain stubs.
+- The system tray is an XEmbed client (`hollow_tray_show`): it finds the
+  `_NET_SYSTEM_TRAY_S<screen>` selection owner, sends a dock request and an
+  embedded window that forwards button releases into the tray event queue. A
+  missing tray manager (for example a bare Xvfb session) makes `showTrayIcon`
+  resolve `false`. The tooltip becomes the window name; custom icon files are
+  not loaded yet. `hideTrayIcon` destroys the icon window.
 - The refresh rate is still a fixed 60 Hz and the DPI scale a fixed 1.0 on
   Linux.
 
@@ -468,6 +488,32 @@ Notes on the Windows file dialogs, notifications and tray:
 - Android exports the dialog, folder-picker, notification and tray symbols as
   stubs that return 0/none; Linux exports them as stubs too when built without
   GTK 3. Cross-platform apps should check the host platform first.
+
+Notes on the macOS backend (`Core/macos/macos.m`):
+
+- Windows are AppKit `NSWindow`s with a flipped `HollowView` that replays the
+  C core's saved paint-command snapshot through CoreGraphics on each redraw.
+  `hollow_poll_events` pumps the AppKit run loop, snapshots commands, saves
+  window state and redraws the active record. Multiple windows, window
+  controls (title, size, position, center, min/max size, maximize, minimize,
+  restore), fullscreen and file drop use the same ABI as the other backends.
+- Input: mouse clicks, drag, move, wheel scroll and hover are converted to the
+  same device-pixel coordinates and encoded events as Windows; Apple hardware
+  keycodes map to Windows virtual-key codes and `flagsChanged:` emits
+  per-changed-bit keydown/keyup for Shift, Control, Option (Alt) and Command
+  (Meta). Text arrives as Unicode code points. The clipboard is the general
+  pasteboard (text and RGBA images); the theme comes from
+  `AppleInterfaceStyle` and changes are pushed through
+  `hollow_platform_push_appearance`; monitors come from `NSScreen`.
+- Native panels (`NSOpenPanel` / `NSSavePanel`) back open/save/folder dialogs
+  and the async picker queue; notifications use `NSUserNotification`; the tray
+  icon is an `NSStatusItem` in the system status bar with click, double-click
+  and right-click events; native plugin modules load with `dlopen` and call
+  `hollow_plugin_invoke`. Media reports unsupported (no AVFoundation engine).
+- This backend was written and inspected but not compiled or run on a Mac in
+  this environment. CI's `native-macos-build` job compiles the dylib on
+  `macos-latest` and checks all 124 exports; real windowing, rendering, input
+  and native dialogs still need a run on macOS.
 
 ### Runtime features on desktop (shared runtime, not backend-specific)
 
@@ -679,11 +725,13 @@ Notes on the Windows file dialogs, notifications and tray:
   available, and for notifications that a notification daemon owns
   `org.freedesktop.Notifications` on the D-Bus session bus
   (`busctl --user status org.freedesktop.Notifications`). Dialogs require the
-  GTK 3 runtime library at run time; the system tray remains Windows-only, so
-  `showTrayIcon` resolves `false` on Linux.
-- `openFileDialog` / `saveFileDialog` / `pickNativeFolder` throw on Android and
-  unknown hosts, and `showNotification` / `showTrayIcon` resolve `false`: those
-  platforms have no implementation. A tray icon or Windows notification can also
+  GTK 3 runtime library at run time. Tray icons on Linux need a running
+  XEmbed system tray manager (`_NET_SYSTEM_TRAY_S<screen>`); without one
+  `showTrayIcon` resolves `false`.
+- `showTrayIcon` resolves `false` on Android and the test/QuickJS hosts, and
+  dialogs/folder pickers throw on unknown hosts. On Android, file dialogs use
+  the asynchronous SAF picker (see `ANDROID-POC.md`), which needs an activity
+  result callback. A tray icon or Windows notification can also
   be silently suppressed by Windows Focus Assist or notification settings.
 - Windows build errors mentioning assembler or formats — make sure `gcc` is a
   native MinGW-w64 GCC (not a Cygwin or MSVC wrapper).
@@ -702,7 +750,7 @@ Verified in the Linux workspace:
 
 - `bun run build` → `dist/HollowDemo` (154 MB, Bun runtime embedded) with
   `Core/build/libhollow-linux-x86_64.so` (106 KB) inside it, built with gcc
-  12.2 and 0 warnings under `-Wall -Wextra`; all 69 ABI symbols of that build were exported (the ABI is now 114 symbols, newest `hollow_create_window_ex`/`hollow_window_select` … `hollow_clipboard_get_image`/`hollow_clipboard_set_image`; rebuild before re-checking).
+  12.2 and 0 warnings under `-Wall -Wextra`; all 69 ABI symbols of that build were exported (the ABI is now 124 symbols, newest `hollow_create_window_ex`/`hollow_window_select` … `hollow_clipboard_get_image`/`hollow_clipboard_set_image`; rebuild before re-checking).
 - The compiled `dist/HollowDemo` was copied alone to `/tmp` and run from an
   unrelated working directory (no `Core/build/` nearby) under `xvfb-run`: it
   extracted the library to `~/.cache/hollow/native/<hash>/` and stayed in its
@@ -711,7 +759,7 @@ Verified in the Linux workspace:
   this environment and no synthetic input was injected.
 - The Windows backend cross-compiled from Linux with `x86_64-w64-mingw32-gcc`
   through `bun run build --platform=win32` → `dist/HollowDemo.exe` (156 MB):
-  the embedded `Core/build/hollow.dll` exported all 69 ABI symbols of that build (now 114, newest `hollow_create_window_ex` … `hollow_clipboard_set_image`) and imports
+  the embedded `Core/build/hollow.dll` exported all 69 ABI symbols of that build (now 124, newest `hollow_create_window_ex` … `hollow_clipboard_set_image`) and imports
   only `GDI32`, `KERNEL32`, `MSIMG32`, `OLE32`, `SHELL32`, `USER32` and
   `msvcrt`. The executable's PE subsystem is `2` (Windows GUI, no console
   window); with `--console` it is `3` (console).
@@ -720,7 +768,7 @@ Verified in the Linux workspace:
 - Linux clipboard, dialogs and notifications in WSL (Ubuntu 24.04, GTK 3.24,
   X11 1.8, Cairo 1.18): `Core/linux/linux.c` compiles clean with
   `-Wall -Wextra` both with GTK 3 (`-DHOLLOW_HAVE_GTK3`) and without it, and
-  both builds export all 114 ABI symbols (plus internal `hollow_*` helpers). Clipboard: copying `Hello, 世界 ✓ clip` in-process returns the
+  both builds export all 124 ABI symbols (plus internal `hollow_*` helpers). Clipboard: copying `Hello, 世界 ✓ clip` in-process returns the
   required size 23 from the `(NULL, 0)` probe, fills the buffer on the second
   call, reports 23 for a 4-byte buffer without writing to it, and is served
   intact to `xclip -o -selection clipboard` while `hollow_poll_events` runs;
@@ -757,7 +805,7 @@ Verified in the Linux workspace:
   `state: error` with the GStreamer message, and an H.264/AAC MP4 without libav
   installed whose error named `H.264 (High Profile) decoder` and
   `MPEG-4 AAC decoder` and included the `gstreamer1.0-libav` install hint.
-  The 11 media exports and all 95 `hollow_*` exports are present in both
+  The 11 media exports and all 124 `hollow_*` exports are present in both
   builds. The build-script runtime-plugin auto-install path was not exercised
   there (no bun or sudo in the WSL image). Not yet exercised on a bare-metal
   desktop or with a hardware-accelerated video sink.
@@ -826,6 +874,14 @@ Not verified here (needs your machines):
   Windows (including confirming that no console window opens).
 - On-screen rendering, mouse/keyboard interaction and HiDPI behaviour on a real
   Linux desktop.
+- Compiling or running the macOS backend: `Core/macos/macos.m` and the
+  `--platform=darwin` build path were inspected but not compiled locally (no
+  Cocoa SDK). CI's `native-macos-build` job builds the dylib on `macos-latest`
+  and checks its 124 exports; real windowing, input, menus, dialogs, tray and
+  graphics still need a run on a Mac.
+- Linux tray clicks, real tray managers, Android release signing with a real
+  keystore, and real-device Android behavior for the soft keyboard, Back hook,
+  async picker, clipboard images and non-ASCII text.
 - Compiling on arm64 Linux (`libhollow-linux-aarch64.so`).
 
 The Linux keyboard and text-input path was added together with this guide — it

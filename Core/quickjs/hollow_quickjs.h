@@ -38,6 +38,22 @@ void hollow_quickjs_set_directories(HollowQuickJs *rt, const char *asset_dir, co
 int hollow_quickjs_eval(
     HollowQuickJs *rt, const char *source, size_t length, const char *filename);
 
+/* Host callbacks used by the bridge's filesystem, networking and native
+ * module helpers. fs_* helpers use POSIX calls inside hollow_quickjs.c and
+ * need no callback. The HTTP handler receives JSON headers and a body string
+ * and returns a malloc'ed JSON object "{status, headers, bodyBase64, url,
+ * error}" (the bridge frees it), or NULL when unsupported. The native caller
+ * receives a module/class name, method and JSON arguments and returns a
+ * malloc'ed JSON result string (freed by the bridge), or NULL. */
+typedef char *(*HollowQuickJsHttpFn)(
+    void *user, const char *method, const char *url,
+    const char *headers_json, const char *body);
+typedef char *(*HollowQuickJsNativeCallFn)(
+    void *user, const char *module, const char *method, const char *args_json);
+
+void hollow_quickjs_set_http_handler(HollowQuickJs *rt, HollowQuickJsHttpFn handler, void *user);
+void hollow_quickjs_set_native_caller(HollowQuickJs *rt, HollowQuickJsNativeCallFn caller, void *user);
+
 /* Advances virtual time to now_ms, runs due timers and pending promise jobs.
  * Returns the number of timer/job callbacks executed. */
 int hollow_quickjs_pump(HollowQuickJs *rt, long long now_ms);

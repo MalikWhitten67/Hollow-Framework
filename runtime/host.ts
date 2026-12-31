@@ -82,6 +82,18 @@ export interface HollowNative {
   hollow_tray_hide(): void;
   hollow_tray_get_event(): number;
 
+  // Async picker, appearance, keyboards, Back button, monitors, native modules
+  hollow_pick_file_async(mode: number, title: string, filters: string, defaultName: string): number;
+  hollow_poll_pick_result(): string | number;
+  hollow_get_system_theme(): number;
+  hollow_poll_appearance_event(): number;
+  hollow_set_soft_keyboard(visible: number): number;
+  hollow_set_back_handler(enabled: number): number;
+  hollow_list_monitors(): string;
+  hollow_native_module_load(path: string, name: string): number;
+  hollow_native_module_call(handle: number, method: string, argsJson: string): string | null;
+  hollow_native_module_unload(handle: number): void;
+
   // Native media playback
   hollow_media_create(kind: number, src: string, autoPlay: number, loop: number, muted: number, volume: number, startTime: number): number;
   hollow_media_destroy(id: number): void;
@@ -210,6 +222,61 @@ export interface HollowStorageBackend {
   remove(namespace: string): void;
 }
 
+/** Application data locations reported by the host filesystem layer. */
+export interface FsPaths {
+  dataDir: string;
+  cacheDir: string;
+  tempDir: string;
+  assetsDir?: string;
+}
+
+export interface FileStat {
+  path: string;
+  isFile: boolean;
+  isDirectory: boolean;
+  size: number;
+  mtimeMs?: number;
+}
+
+export interface DirEntry {
+  name: string;
+  path: string;
+  isFile: boolean;
+  isDirectory: boolean;
+  size: number;
+}
+
+/**
+ * Host filesystem backing the public fs API (see fs.ts). Paths are absolute or
+ * relative to FsPaths.dataDir. Base64 is used so the interface works across
+ * the Bun FFI/native boundary and the QuickJS C bridge without node APIs.
+ */
+export interface HollowFsHost {
+  paths(): FsPaths;
+  readFileBase64(path: string, maxBytes?: number): string | null;
+  writeFileBase64(path: string, base64: string): boolean;
+  stat(path: string): FileStat | null;
+  readDir(path: string): DirEntry[] | null;
+  mkdir(path: string): boolean;
+  remove(path: string, recursive: boolean): boolean;
+  rename(from: string, to: string): boolean;
+}
+
+export interface HollowHttpRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body?: string;
+}
+
+export interface HollowHttpResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: Uint8Array;
+  url: string;
+  error?: string;
+}
+
 export interface HollowHost {
   /** Short identifier: "bun", "quickjs". */
   name: string;
@@ -244,6 +311,10 @@ export interface HollowHost {
   registerUrlScheme?(scheme: string): boolean | Promise<boolean>;
   /** Removes a previously registered URL scheme. */
   unregisterUrlScheme?(scheme: string): boolean | Promise<boolean>;
+  /** Optional filesystem backing for the fs API (Bun and QuickJS hosts). */
+  fs?: HollowFsHost;
+  /** Optional networking backing for the fetch API (Bun and QuickJS hosts). */
+  fetch?(request: HollowHttpRequest): HollowHttpResponse | Promise<HollowHttpResponse>;
 }
 
 let currentHost: HollowHost | null = null;

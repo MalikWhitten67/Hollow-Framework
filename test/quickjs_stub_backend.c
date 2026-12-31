@@ -374,6 +374,38 @@ HOLLOW_EXPORT int hollow_tray_get_event(void) {
     return 0;
 }
 
+/* Async picker, appearance, monitors and native modules on the headless stub. */
+HOLLOW_EXPORT int hollow_pick_file_async(int mode, const char *title, const char *filters, const char *default_name) {
+    (void)mode; (void)title; (void)filters; (void)default_name;
+    return 0;
+}
+
+HOLLOW_EXPORT int hollow_get_system_theme(void) { return 1; }
+HOLLOW_EXPORT int hollow_set_soft_keyboard(int visible) { (void)visible; return 0; }
+HOLLOW_EXPORT int hollow_set_back_handler(int enabled) { (void)enabled; return 0; }
+
+HOLLOW_EXPORT int hollow_list_monitors(char *buffer, int capacity) {
+    static const char json[] =
+        "[{\"name\":\"Stub Display\",\"x\":0,\"y\":0,\"width\":1920,\"height\":1080,"
+        "\"workX\":0,\"workY\":0,\"workWidth\":1920,\"workHeight\":1080,"
+        "\"scale\":1.000,\"primary\":true}]";
+    int required = (int)sizeof(json);
+    if (buffer && capacity >= required) memcpy(buffer, json, (size_t)required);
+    else if (buffer && capacity > 0) buffer[0] = '\0';
+    return required;
+}
+
+HOLLOW_EXPORT int hollow_native_module_load(const char *path, const char *name) {
+    (void)path; (void)name;
+    return 0;
+}
+HOLLOW_EXPORT int hollow_native_module_call(int handle, const char *method, const char *args_json, char *buffer, int capacity) {
+    (void)handle; (void)method; (void)args_json;
+    if (buffer && capacity > 0) buffer[0] = '\0';
+    return 0;
+}
+HOLLOW_EXPORT void hollow_native_module_unload(int handle) { (void)handle; }
+
 /* Native audio/video playback is not implemented on this backend yet. */
 HOLLOW_EXPORT int hollow_media_create(int kind, const char *src, int auto_play, int loop,
                                      int muted, float volume, float start_time) {

@@ -348,7 +348,7 @@ describe("create-hollow-app CLI", () => {
     });
     expect(buildHelp.exitCode).toBe(0);
     const buildHelpText = new TextDecoder().decode(buildHelp.stdout);
-    expect(buildHelpText).toContain("--platform=win32|linux|android");
+    expect(buildHelpText).toContain("--platform=win32|linux|darwin|android");
     expect(buildHelpText).toContain("bun run build:android");
   });
 

@@ -10,6 +10,9 @@ import {
 } from "../runtime/images";
 import { decodeBase64, encodeBase64 } from "../runtime/image-source";
 import { inspectImageInfo } from "../runtime/image-info";
+import { exists, getPaths, mkdir, readDir, readFile, readTextFile, remove, rename, stat, writeTextFile } from "../runtime/fs";
+import { fetch as hollowFetch, fetchJson } from "../runtime/fetch";
+import { loadNativeModule } from "../runtime/native-modules";
 
 const PNG_BYTES = decodeBase64(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -25,10 +28,33 @@ interface BridgeState {
   written: Map<string, Uint8Array>;
   deleted: string[];
   cleared: number;
+  fsFiles: Map<string, Uint8Array>;
+  fsDirs: Set<string>;
+  httpCalls: Array<{ method: string; url: string; headers: Record<string, string>; body: string }>;
+  httpResponse: string | null;
 }
 
 function installBridge(files: Map<string, Uint8Array>): BridgeState {
-  const state: BridgeState = { files, written: new Map(), deleted: [], cleared: 0 };
+  const state: BridgeState = {
+    files,
+    written: new Map(),
+    deleted: [],
+    cleared: 0,
+    fsFiles: new Map(),
+    fsDirs: new Set(["/data"]),
+    httpCalls: [],
+    httpResponse: null,
+  };
+  const resolveFs = (path: string) => (path.startsWith("/") ? path : "/data/" + path.replace(/^\.\//, ""));
+  const fsExists = (path: string) => state.fsFiles.has(path) || state.fsDirs.has(path);
+  const fsParent = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
+  const ensureParents = (path: string) => {
+    let cur = fsParent(path);
+    while (cur && cur !== "/" && !state.fsDirs.has(cur)) {
+      state.fsDirs.add(cur);
+      cur = fsParent(cur);
+    }
+  };
   (globalThis as Record<string, unknown>).__hollowNative = {};
   (globalThis as Record<string, unknown>).__hollowHost = {
     platform: "android",
@@ -61,6 +87,93 @@ function installBridge(files: Map<string, Uint8Array>): BridgeState {
     clearCacheFiles() {
       state.cleared += 1;
       state.written.clear();
+    },
+    fsPaths() {
+      return { dataDir: "/data", cacheDir: "/cache", tempDir: "/tmp", assetsDir: "/assets" };
+    },
+    fsReadBase64(input: string, maxBytes = 64 * 1024 * 1024) {
+      const bytes = state.fsFiles.get(resolveFs(input));
+      if (!bytes) return null;
+      return encodeBase64(bytes.subarray(0, maxBytes));
+    },
+    fsWriteBase64(input: string, base64: string) {
+      const path = resolveFs(input);
+      const bytes = decodeBase64(base64);
+      if (!bytes) return 0;
+      state.fsFiles.delete(path);
+      state.fsDirs.delete(path);
+      ensureParents(path);
+      state.fsFiles.set(path, bytes);
+      return 1;
+    },
+    fsStat(input: string) {
+      const path = resolveFs(input);
+      if (state.fsFiles.has(path)) {
+        return { path, isFile: true, isDirectory: false, size: state.fsFiles.get(path)!.length, mtimeMs: 1000 };
+      }
+      if (state.fsDirs.has(path)) {
+        return { path, isFile: false, isDirectory: true, size: 0, mtimeMs: 1000 };
+      }
+      return null;
+    },
+    fsList(input: string) {
+      const path = resolveFs(input);
+      if (!state.fsDirs.has(path)) return null;
+      const entries: Array<{ name: string; path: string; isFile: boolean; isDirectory: boolean; size: number }> = [];
+      for (const [p, bytes] of state.fsFiles) {
+        if (fsParent(p) === path) {
+          entries.push({ name: p.slice(path.length + 1), path: p, isFile: true, isDirectory: false, size: bytes.length });
+        }
+      }
+      for (const dir of state.fsDirs) {
+        if (dir !== path && fsParent(dir) === path) {
+          entries.push({ name: dir.slice(path.length + 1), path: dir, isFile: false, isDirectory: true, size: 0 });
+        }
+      }
+      return entries;
+    },
+    fsMkdir(input: string) {
+      const path = resolveFs(input);
+      if (state.fsFiles.has(path)) return 0;
+      ensureParents(path);
+      state.fsDirs.add(path);
+      return 1;
+    },
+    fsRemove(input: string, recursive: number | boolean) {
+      const path = resolveFs(input);
+      if (state.fsFiles.delete(path)) return 1;
+      if (!state.fsDirs.has(path)) return 0;
+      const children = [...state.fsFiles.keys(), ...state.fsDirs].filter((key) => key.startsWith(path + "/"));
+      if (children.length > 0 && !recursive) return 0;
+      for (const key of children) {
+        state.fsFiles.delete(key);
+        state.fsDirs.delete(key);
+      }
+      state.fsDirs.delete(path);
+      return 1;
+    },
+    fsRename(inputFrom: string, inputTo: string) {
+      const from = resolveFs(inputFrom);
+      const to = resolveFs(inputTo);
+      if (!fsExists(from) || fsExists(to)) return 0;
+      ensureParents(to);
+      const move = (source: string, target: string) => {
+        if (state.fsFiles.has(source)) {
+          state.fsFiles.set(target, state.fsFiles.get(source)!);
+          state.fsFiles.delete(source);
+        } else {
+          state.fsDirs.delete(source);
+          state.fsDirs.add(target);
+        }
+      };
+      const children = [...state.fsFiles.keys(), ...state.fsDirs].filter((key) => key.startsWith(from + "/"));
+      for (const key of children) move(key, to + key.slice(from.length));
+      move(from, to);
+      return 1;
+    },
+    httpRequest(method: string, url: string, headersJson: string, body: string) {
+      state.httpCalls.push({ method, url, headers: JSON.parse(headersJson) as Record<string, string>, body });
+      return state.httpResponse;
     },
   };
   return state;
@@ -173,5 +286,102 @@ describe("QuickJS image host", () => {
     state.files.clear();
     expect(getImageState("/pics/a.png").status).toBe("idle");
     expect(getImageState("/assets/icon.svg").status).toBe("idle");
+  });
+});
+
+describe("QuickJS filesystem and networking hosts", () => {
+  test("fs API round-trips files through the bridge", async () => {
+    const { state } = await loadHost();
+    expect(getPaths()).toEqual({ dataDir: "/data", cacheDir: "/cache", tempDir: "/tmp", assetsDir: "/assets" });
+    expect(await exists("notes/a.txt")).toBe(false);
+    expect(await stat("notes/a.txt")).toBeNull();
+
+    await writeTextFile("notes/a.txt", "héllo");
+    expect(await exists("notes/a.txt")).toBe(true);
+    expect((await stat("notes/a.txt"))?.size).toBe(6);
+    expect(await readTextFile("notes/a.txt")).toBe("héllo");
+    expect(Array.from(await readFile("notes/a.txt"))).toEqual(Array.from(new TextEncoder().encode("héllo")));
+    expect(state.fsDirs.has("/data/notes")).toBe(true);
+
+    expect(await mkdir("other")).toBe(true);
+    expect(await rename("notes/a.txt", "other/b.txt")).toBe(true);
+    expect(await exists("notes/a.txt")).toBe(false);
+    expect(await readTextFile("other/b.txt")).toBe("héllo");
+    const entries = await readDir("other");
+    expect(entries.map((entry) => entry.name)).toEqual(["b.txt"]);
+    expect(entries[0]).toMatchObject({ isFile: true, isDirectory: false, size: 6 });
+    expect(await readDir("missing")).toEqual([]);
+
+    expect(await remove("other")).toBe(false);
+    expect(await remove("other", { recursive: true })).toBe(true);
+    expect(await exists("other/b.txt")).toBe(false);
+    await expect(readFile("missing.txt")).rejects.toThrow("unable to read");
+  });
+
+  test("fetch API decodes the bridge response and reports failures", async () => {
+    const { state } = await loadHost();
+    const body = encodeBase64(new TextEncoder().encode('{"ok":true}'));
+    state.httpResponse = JSON.stringify({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      bodyBase64: body,
+      url: "https://example.test/api?x=1",
+    });
+    const response = await hollowFetch("https://example.test/api", {
+      method: "post",
+      headers: { "X-Custom": "1" },
+      body: '{"q":1}',
+    });
+    expect(state.httpCalls).toEqual([
+      { method: "POST", url: "https://example.test/api", headers: { "X-Custom": "1" }, body: '{"q":1}' },
+    ]);
+    expect(response.status).toBe(200);
+    expect(response.ok).toBe(true);
+    expect(response.url).toBe("https://example.test/api?x=1");
+    expect(response.headers["content-type"]).toBe("application/json");
+    expect(response.text()).toBe('{"ok":true}');
+    expect(await fetchJson("https://example.test/api")).toEqual({ ok: true });
+
+    state.httpResponse = null;
+    const failed = await hollowFetch("https://example.test/");
+    expect(failed.status).toBe(0);
+    expect(failed.ok).toBe(false);
+    expect(failed.error).toBe("request failed");
+
+    state.httpResponse = "not json";
+    expect((await hollowFetch("https://example.test/")).error).toBe("invalid response");
+
+    state.httpResponse = JSON.stringify({ status: 404, bodyBase64: encodeBase64(new TextEncoder().encode("nope")) });
+    await expect(fetchJson("https://example.test/missing")).rejects.toThrow("HTTP 404");
+  });
+
+  test("native module loading uses __hollowNative from the QuickJS bridge", async () => {
+    const { state } = await loadHost();
+    const native = (globalThis as unknown as Record<string, Record<string, unknown>>).__hollowNative;
+    const calls: unknown[] = [];
+    native.hollow_native_module_load = (path: string, name: string) => {
+      calls.push(["load", path, name]);
+      return path.includes("calc") ? 3 : 0;
+    };
+    native.hollow_native_module_call = (handle: number, method: string, argsJson: string) => {
+      calls.push(["call", handle, method, argsJson]);
+      return JSON.stringify({ sum: (JSON.parse(argsJson) as { a: number; b: number }).a + (JSON.parse(argsJson) as { a: number; b: number }).b });
+    };
+    native.hollow_native_module_unload = (handle: number) => {
+      calls.push(["unload", handle]);
+    };
+
+    expect(await loadNativeModule("/missing.so")).toBeNull();
+    const mod = await loadNativeModule("/plugins/calc.so", { name: "calc" });
+    expect(mod).not.toBeNull();
+    expect(mod!.call("add", { a: 2, b: 5 })).toEqual({ sum: 7 });
+    mod!.unload();
+    expect(calls).toEqual([
+      ["load", "/missing.so", ""],
+      ["load", "/plugins/calc.so", "calc"],
+      ["call", 3, "add", '{"a":2,"b":5}'],
+      ["unload", 3],
+    ]);
+    expect(state.httpCalls).toEqual([]);
   });
 });

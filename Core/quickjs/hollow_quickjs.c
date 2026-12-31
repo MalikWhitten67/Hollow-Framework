@@ -1,3 +1,4 @@
+#define _XOPEN_SOURCE 700
 /*
  * hollow_quickjs.c — embedded QuickJS host for Hollow bundles.
  *
@@ -14,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dirent.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -43,6 +45,10 @@ struct HollowQuickJs {
     /* Android app files directory: extracted APK assets and cached images. */
     char asset_dir[1024];
     char cache_dir[1024];
+    HollowQuickJsHttpFn http_handler;
+    void *http_user;
+    HollowQuickJsNativeCallFn native_caller;
+    void *native_user;
 };
 
 /* ---------------------------------------------------------------
@@ -1240,8 +1246,450 @@ static JSValue js_host_clear_cache_files(JSContext *ctx, JSValueConst this_val, 
 }
 
 /* ---------------------------------------------------------------
+   __hollowHost: filesystem, networking and native modules
+   --------------------------------------------------------------- */
+
+static void host_copy_dirname(const char *path, char *out, size_t cap) {
+    if (!cap) return;
+    out[0] = '\0';
+    if (!path || !*path) return;
+    snprintf(out, cap, "%s", path);
+    size_t len = strlen(out);
+    while (len > 1 && out[len - 1] == '/') out[--len] = '\0';
+    char *slash = strrchr(out, '/');
+    if (slash) {
+        if (slash == out) out[1] = '\0';
+        else *slash = '\0';
+    } else {
+        out[0] = '\0';
+    }
+}
+
+static void host_data_dir(HollowQuickJs *rt, char *out, size_t cap) {
+    out[0] = '\0';
+    if (rt && rt->asset_dir[0]) host_copy_dirname(rt->asset_dir, out, cap);
+    if (!out[0]) {
+        const char *override = getenv("HOLLOW_DATA_DIR");
+        if (override && *override) snprintf(out, cap, "%s", override);
+        else {
+            const char *home = getenv("HOME");
+            snprintf(out, cap, "%s", (home && *home) ? home : ".");
+        }
+    }
+}
+
+static void host_resolve_app_path(HollowQuickJs *rt, const char *input, char *out, size_t cap) {
+    if (!cap) return;
+    out[0] = '\0';
+    if (!input || !*input) { host_data_dir(rt, out, cap); return; }
+    if (input[0] == '/') { snprintf(out, cap, "%s", input); return; }
+    char root[1024];
+    host_data_dir(rt, root, sizeof(root));
+    while (input[0] == '.' && input[1] == '/') input += 2;
+    snprintf(out, cap, "%s/%s", root, input);
+}
+
+static char *host_b64_encode_alloc(const unsigned char *data, size_t read_size, size_t *out_len) {
+    size_t out_len_calc = ((read_size + 2) / 3) * 4;
+    char *encoded = (char *)malloc(out_len_calc + 1);
+    if (!encoded) return NULL;
+    size_t o = 0;
+    for (size_t i = 0; i < read_size; i += 3) {
+        unsigned int b0 = data[i];
+        unsigned int b1 = i + 1 < read_size ? data[i + 1] : 0;
+        unsigned int b2 = i + 2 < read_size ? data[i + 2] : 0;
+        encoded[o++] = HOST_B64_CHARS[b0 >> 2];
+        encoded[o++] = HOST_B64_CHARS[((b0 & 3u) << 4) | (b1 >> 4)];
+        encoded[o++] = i + 1 < read_size ? HOST_B64_CHARS[((b1 & 15u) << 2) | (b2 >> 6)] : '=';
+        encoded[o++] = i + 2 < read_size ? HOST_B64_CHARS[b2 & 63u] : '=';
+    }
+    encoded[o] = '\0';
+    if (out_len) *out_len = o;
+    return encoded;
+}
+
+static unsigned char *host_b64_decode_alloc(const char *encoded, size_t *out_len) {
+    if (out_len) *out_len = 0;
+    if (!encoded) return NULL;
+    size_t len = strlen(encoded);
+    unsigned char *out = (unsigned char *)malloc(len / 4 * 3 + 4);
+    if (!out) return NULL;
+    size_t n = 0;
+    int buffer = 0, bits = 0;
+    for (size_t i = 0; i < len; i++) {
+        int c = (unsigned char)encoded[i];
+        if (c == '=' || c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
+        int v = host_b64_value(c);
+        if (v < 0) { free(out); return NULL; }
+        buffer = (buffer << 6) | v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out[n++] = (unsigned char)((buffer >> bits) & 0xFF);
+        }
+    }
+    if (out_len) *out_len = n;
+    return out;
+}
+
+static int host_mkdir_p(const char *path) {
+    if (!path || !*path) return 0;
+    char temp[2048];
+    snprintf(temp, sizeof(temp), "%s", path);
+    size_t len = strlen(temp);
+    if (len == 0 || len >= sizeof(temp)) return 0;
+    while (len > 1 && temp[len - 1] == '/') temp[--len] = '\0';
+    for (char *p = temp + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            if (mkdir(temp, 0755) != 0 && errno != EEXIST) return 0;
+            *p = '/';
+        }
+    }
+    if (mkdir(temp, 0755) != 0 && errno != EEXIST) return 0;
+    struct stat st;
+    return stat(temp, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static int host_remove_recursive(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) return unlink(path) == 0;
+    DIR *dir = opendir(path);
+    if (!dir) return 0;
+    int ok = 1;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        char child[2048];
+        snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
+        if (!host_remove_recursive(child)) ok = 0;
+    }
+    closedir(dir);
+    if (rmdir(path) != 0) ok = 0;
+    return ok;
+}
+
+static JSValue js_host_fs_paths(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    HollowQuickJs *rt = rt_from(ctx);
+    char data[1024], cache[1024], temp[1024];
+    host_data_dir(rt, data, sizeof(data));
+    snprintf(cache, sizeof(cache), "%s", (rt && rt->cache_dir[0]) ? rt->cache_dir : data);
+    const char *tmp = getenv("TMPDIR");
+    if (!tmp || !*tmp) tmp = getenv("TEMP");
+    if (!tmp || !*tmp) tmp = "/tmp";
+    snprintf(temp, sizeof(temp), "%s", tmp);
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "dataDir", JS_NewString(ctx, data));
+    JS_SetPropertyStr(ctx, obj, "cacheDir", JS_NewString(ctx, cache));
+    JS_SetPropertyStr(ctx, obj, "tempDir", JS_NewString(ctx, temp));
+    JS_SetPropertyStr(ctx, obj, "assetsDir", JS_NewString(ctx, (rt && rt->asset_dir[0]) ? rt->asset_dir : ""));
+    return obj;
+}
+
+static JSValue js_host_fs_read_base64(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    const char *input = arg_str(ctx, argc, argv, 0, "");
+    long long max_bytes = (long long)arg_f64(ctx, argc, argv, 1);
+    if (max_bytes <= 0 || max_bytes > 128LL * 1024LL * 1024LL) max_bytes = 64LL * 1024LL * 1024LL;
+    char path[2048];
+    host_resolve_app_path(rt, input, path, sizeof(path));
+    JSValue result = JS_NULL;
+    FILE *file = (path[0]) ? fopen(path, "rb") : NULL;
+    if (file) {
+        if (fseek(file, 0, SEEK_END) == 0) {
+            long size = ftell(file);
+            if (size >= 0 && fseek(file, 0, SEEK_SET) == 0) {
+                size_t read_size = (size_t)size;
+                if ((long long)read_size > max_bytes) read_size = (size_t)max_bytes;
+                unsigned char *data = (unsigned char *)malloc(read_size ? read_size : 1);
+                if (data && fread(data, 1, read_size, file) == read_size) {
+                    size_t out_len = 0;
+                    char *encoded = host_b64_encode_alloc(data, read_size, &out_len);
+                    if (encoded) {
+                        result = JS_NewStringLen(ctx, encoded, out_len);
+                        free(encoded);
+                    }
+                }
+                free(data);
+            }
+        }
+        fclose(file);
+    }
+    free_str(ctx, input, "");
+    return result;
+}
+
+static JSValue js_host_fs_write_base64(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    const char *input = arg_str(ctx, argc, argv, 0, "");
+    const char *encoded = arg_str(ctx, argc, argv, 1, "");
+    char path[2048];
+    host_resolve_app_path(rt, input, path, sizeof(path));
+    size_t len = 0;
+    unsigned char *data = host_b64_decode_alloc(encoded, &len);
+    int ok = 0;
+    if (data && path[0]) {
+        char parent[2048];
+        host_copy_dirname(path, parent, sizeof(parent));
+        if (parent[0]) host_mkdir_p(parent);
+        FILE *file = fopen(path, "wb");
+        if (file) {
+            ok = (len == 0) || fwrite(data, 1, len, file) == len;
+            if (fclose(file) != 0) ok = 0;
+        }
+    }
+    free(data);
+    free_str(ctx, encoded, "");
+    free_str(ctx, input, "");
+    return JS_NewInt32(ctx, ok);
+}
+
+static JSValue js_host_fs_stat(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    const char *input = arg_str(ctx, argc, argv, 0, "");
+    char path[2048];
+    host_resolve_app_path(rt, input, path, sizeof(path));
+    struct stat st;
+    JSValue result = JS_NULL;
+    if (path[0] && stat(path, &st) == 0) {
+        result = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, result, "path", JS_NewString(ctx, path));
+        JS_SetPropertyStr(ctx, result, "isFile", JS_NewBool(ctx, S_ISREG(st.st_mode) ? 1 : 0));
+        JS_SetPropertyStr(ctx, result, "isDirectory", JS_NewBool(ctx, S_ISDIR(st.st_mode) ? 1 : 0));
+        JS_SetPropertyStr(ctx, result, "size", JS_NewFloat64(ctx, (double)st.st_size));
+        JS_SetPropertyStr(ctx, result, "mtimeMs", JS_NewFloat64(ctx, (double)st.st_mtime * 1000.0));
+    }
+    free_str(ctx, input, "");
+    return result;
+}
+
+static JSValue js_host_fs_list(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    const char *input = arg_str(ctx, argc, argv, 0, "");
+    char path[2048];
+    host_resolve_app_path(rt, input, path, sizeof(path));
+    JSValue result = JS_NULL;
+    DIR *dir = path[0] ? opendir(path) : NULL;
+    if (dir) {
+        result = JS_NewArray(ctx);
+        unsigned int index = 0;
+        struct dirent *entry;
+        while ((entry = readdir(dir)) != NULL) {
+            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+            char child[2048];
+            snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
+            struct stat st;
+            if (stat(child, &st) != 0) continue;
+            JSValue item = JS_NewObject(ctx);
+            JS_SetPropertyStr(ctx, item, "name", JS_NewString(ctx, entry->d_name));
+            JS_SetPropertyStr(ctx, item, "path", JS_NewString(ctx, child));
+            JS_SetPropertyStr(ctx, item, "isFile", JS_NewBool(ctx, S_ISREG(st.st_mode) ? 1 : 0));
+            JS_SetPropertyStr(ctx, item, "isDirectory", JS_NewBool(ctx, S_ISDIR(st.st_mode) ? 1 : 0));
+            JS_SetPropertyStr(ctx, item, "size", JS_NewFloat64(ctx, (double)st.st_size));
+            JS_SetPropertyUint32(ctx, result, index++, item);
+        }
+        closedir(dir);
+    }
+    free_str(ctx, input, "");
+    return result;
+}
+
+static JSValue js_host_fs_mkdir(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    const char *input = arg_str(ctx, argc, argv, 0, "");
+    (void)argc; (void)argv;
+    char path[2048];
+    host_resolve_app_path(rt, input, path, sizeof(path));
+    int ok = path[0] ? host_mkdir_p(path) : 0;
+    free_str(ctx, input, "");
+    return JS_NewInt32(ctx, ok);
+}
+
+static JSValue js_host_fs_remove(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    const char *input = arg_str(ctx, argc, argv, 0, "");
+    int recursive = arg_i32(ctx, argc, argv, 1) ? 1 : 0;
+    char path[2048];
+    host_resolve_app_path(rt, input, path, sizeof(path));
+    int ok = 0;
+    if (path[0]) {
+        struct stat st;
+        if (lstat(path, &st) == 0) ok = (S_ISDIR(st.st_mode) && recursive) ? host_remove_recursive(path) : (unlink(path) == 0 || rmdir(path) == 0);
+    }
+    free_str(ctx, input, "");
+    return JS_NewInt32(ctx, ok);
+}
+
+static JSValue js_host_fs_rename(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    const char *from = arg_str(ctx, argc, argv, 0, "");
+    const char *to = arg_str(ctx, argc, argv, 1, "");
+    char from_path[2048], to_path[2048];
+    host_resolve_app_path(rt, from, from_path, sizeof(from_path));
+    host_resolve_app_path(rt, to, to_path, sizeof(to_path));
+    int ok = 0;
+    if (from_path[0] && to_path[0]) {
+        char parent[2048];
+        host_copy_dirname(to_path, parent, sizeof(parent));
+        if (parent[0]) host_mkdir_p(parent);
+        ok = rename(from_path, to_path) == 0;
+    }
+    free_str(ctx, to, "");
+    free_str(ctx, from, "");
+    return JS_NewInt32(ctx, ok);
+}
+
+static JSValue js_host_http_request(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    if (!rt || !rt->http_handler) return JS_NULL;
+    const char *method = arg_str(ctx, argc, argv, 0, "GET");
+    const char *url = arg_str(ctx, argc, argv, 1, "");
+    const char *headers = arg_str(ctx, argc, argv, 2, "{}");
+    const char *body = arg_str(ctx, argc, argv, 3, "");
+    char *response = rt->http_handler(rt->http_user, method, url, headers, body);
+    JSValue result = JS_NULL;
+    if (response) {
+        result = JS_NewString(ctx, response);
+        free(response);
+    }
+    free_str(ctx, body, "");
+    free_str(ctx, headers, "{}");
+    free_str(ctx, url, "");
+    free_str(ctx, method, "GET");
+    return result;
+}
+
+static JSValue js_host_call_native(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    HollowQuickJs *rt = rt_from(ctx);
+    if (!rt || !rt->native_caller) return JS_NULL;
+    const char *module = arg_str(ctx, argc, argv, 0, "");
+    const char *method = arg_str(ctx, argc, argv, 1, "");
+    const char *args = arg_str(ctx, argc, argv, 2, "{}");
+    char *response = rt->native_caller(rt->native_user, module, method, args);
+    JSValue result = JS_NULL;
+    if (response) {
+        result = JS_NewString(ctx, response);
+        free(response);
+    }
+    free_str(ctx, args, "{}");
+    free_str(ctx, method, "");
+    free_str(ctx, module, "");
+    return result;
+}
+
+/* ---------------------------------------------------------------
    Bridge installation
    --------------------------------------------------------------- */
+
+
+/* ---------------------------------------------------------------
+   __hollowNative: async picker, appearance, monitors, native modules
+   --------------------------------------------------------------- */
+
+static JSValue js_pick_file_async(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *title = arg_str(ctx, argc, argv, 1, "");
+    const char *filters = arg_str(ctx, argc, argv, 2, "");
+    const char *default_name = arg_str(ctx, argc, argv, 3, "");
+    int result = hollow_pick_file_async(arg_i32(ctx, argc, argv, 0), title, filters, default_name);
+    free_str(ctx, default_name, "");
+    free_str(ctx, filters, "");
+    free_str(ctx, title, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_poll_pick_result(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    int required = hollow_poll_pick_result(NULL, 0);
+    if (required == 0) return JS_NewInt32(ctx, 0);
+    if (required < 0) return JS_NewInt32(ctx, -1);
+    if (required > (1 << 16)) return JS_NewInt32(ctx, -1);
+    char *buffer = (char *)malloc((size_t)required);
+    if (!buffer) return JS_NewInt32(ctx, 0);
+    int result = hollow_poll_pick_result(buffer, required);
+    JSValue out;
+    if (result == 1) out = JS_NewString(ctx, buffer);
+    else out = JS_NewInt32(ctx, result);
+    free(buffer);
+    return out;
+}
+
+static JSValue js_get_system_theme(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_get_system_theme());
+}
+
+static JSValue js_poll_appearance_event(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_poll_appearance_event());
+}
+
+static JSValue js_set_soft_keyboard(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    return JS_NewInt32(ctx, hollow_set_soft_keyboard(arg_i32(ctx, argc, argv, 0)));
+}
+
+static JSValue js_set_back_handler(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    return JS_NewInt32(ctx, hollow_set_back_handler(arg_i32(ctx, argc, argv, 0)));
+}
+
+static JSValue js_list_monitors(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    int required = hollow_list_monitors(NULL, 0);
+    if (required <= 0 || required > (1 << 20)) return JS_NewString(ctx, "[]");
+    char *buffer = (char *)malloc((size_t)required);
+    if (!buffer) return JS_NewString(ctx, "[]");
+    JSValue result = JS_NewString(ctx, "[]");
+    if (hollow_list_monitors(buffer, required) > 0)
+        result = JS_NewString(ctx, buffer);
+    free(buffer);
+    return result;
+}
+
+static JSValue js_native_module_load(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *path = arg_str(ctx, argc, argv, 0, "");
+    const char *name = arg_str(ctx, argc, argv, 1, "");
+    int result = hollow_native_module_load(path, name);
+    free_str(ctx, name, "");
+    free_str(ctx, path, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_native_module_call(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *method = arg_str(ctx, argc, argv, 1, "");
+    const char *args = arg_str(ctx, argc, argv, 2, "{}");
+    int required = hollow_native_module_call(arg_i32(ctx, argc, argv, 0), method, args, NULL, 0);
+    JSValue result = JS_NULL;
+    if (required > 0 && required < (1 << 20)) {
+        char *buffer = (char *)malloc((size_t)required);
+        if (buffer && hollow_native_module_call(arg_i32(ctx, argc, argv, 0), method, args, buffer, required) > 0)
+            result = JS_NewString(ctx, buffer);
+        free(buffer);
+    }
+    free_str(ctx, args, "{}");
+    free_str(ctx, method, "");
+    return result;
+}
+
+static JSValue js_native_module_unload(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_native_module_unload(arg_i32(ctx, argc, argv, 0));
+    return JS_UNDEFINED;
+}
 
 static void add_fn(JSContext *ctx, JSValue obj, const char *name, JSCFunction *fn, int length) {
     JS_SetPropertyStr(ctx, obj, name, JS_NewCFunction(ctx, fn, name, length));
@@ -1301,6 +1749,16 @@ static void install_native(JSContext *ctx) {
     add_fn(ctx, native, "hollow_poll_url", js_poll_url, 0);
     add_fn(ctx, native, "hollow_clipboard_get_image", js_clipboard_get_image, 0);
     add_fn(ctx, native, "hollow_clipboard_set_image", js_clipboard_set_image, 3);
+    add_fn(ctx, native, "hollow_pick_file_async", js_pick_file_async, 4);
+    add_fn(ctx, native, "hollow_poll_pick_result", js_poll_pick_result, 0);
+    add_fn(ctx, native, "hollow_get_system_theme", js_get_system_theme, 0);
+    add_fn(ctx, native, "hollow_poll_appearance_event", js_poll_appearance_event, 0);
+    add_fn(ctx, native, "hollow_set_soft_keyboard", js_set_soft_keyboard, 1);
+    add_fn(ctx, native, "hollow_set_back_handler", js_set_back_handler, 1);
+    add_fn(ctx, native, "hollow_list_monitors", js_list_monitors, 0);
+    add_fn(ctx, native, "hollow_native_module_load", js_native_module_load, 2);
+    add_fn(ctx, native, "hollow_native_module_call", js_native_module_call, 3);
+    add_fn(ctx, native, "hollow_native_module_unload", js_native_module_unload, 1);
     add_fn(ctx, native, "hollow_get_client_width", js_get_client_width, 0);
     add_fn(ctx, native, "hollow_get_client_height", js_get_client_height, 0);
     add_fn(ctx, native, "hollow_consume_resized", js_consume_resized, 0);
@@ -1388,6 +1846,16 @@ static void install_host(JSContext *ctx, const char *platform) {
     add_fn(ctx, host, "writeCacheFile", js_host_write_cache_file, 2);
     add_fn(ctx, host, "deleteFile", js_host_delete_file, 1);
     add_fn(ctx, host, "clearCacheFiles", js_host_clear_cache_files, 0);
+    add_fn(ctx, host, "fsPaths", js_host_fs_paths, 0);
+    add_fn(ctx, host, "fsReadBase64", js_host_fs_read_base64, 2);
+    add_fn(ctx, host, "fsWriteBase64", js_host_fs_write_base64, 2);
+    add_fn(ctx, host, "fsStat", js_host_fs_stat, 1);
+    add_fn(ctx, host, "fsList", js_host_fs_list, 1);
+    add_fn(ctx, host, "fsMkdir", js_host_fs_mkdir, 1);
+    add_fn(ctx, host, "fsRemove", js_host_fs_remove, 2);
+    add_fn(ctx, host, "fsRename", js_host_fs_rename, 2);
+    add_fn(ctx, host, "httpRequest", js_host_http_request, 4);
+    add_fn(ctx, host, "callNative", js_host_call_native, 3);
     JS_SetPropertyStr(ctx, global, "__hollowHost", host);
     JS_FreeValue(ctx, global);
 }
@@ -1428,6 +1896,18 @@ void hollow_quickjs_set_directories(HollowQuickJs *rt, const char *asset_dir, co
     if (!rt) return;
     snprintf(rt->asset_dir, sizeof(rt->asset_dir), "%s", asset_dir ? asset_dir : "");
     snprintf(rt->cache_dir, sizeof(rt->cache_dir), "%s", cache_dir ? cache_dir : "");
+}
+
+void hollow_quickjs_set_http_handler(HollowQuickJs *rt, HollowQuickJsHttpFn handler, void *user) {
+    if (!rt) return;
+    rt->http_handler = handler;
+    rt->http_user = user;
+}
+
+void hollow_quickjs_set_native_caller(HollowQuickJs *rt, HollowQuickJsNativeCallFn caller, void *user) {
+    if (!rt) return;
+    rt->native_caller = caller;
+    rt->native_user = user;
 }
 
 void hollow_quickjs_destroy(HollowQuickJs *rt) {

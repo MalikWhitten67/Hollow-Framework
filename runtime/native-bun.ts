@@ -122,6 +122,16 @@ const SCHEMA = {
   hollow_poll_url:            { args: ["ptr", "i32"], returns: "i32" },
   hollow_clipboard_get_image: { args: ["ptr", "ptr", "ptr", "i32"], returns: "i32" },
   hollow_clipboard_set_image: { args: ["i32", "i32", "ptr"], returns: "i32" },
+  hollow_pick_file_async:     { args: ["i32", "cstring", "cstring", "cstring"], returns: "i32" },
+  hollow_poll_pick_result:    { args: ["ptr", "i32"], returns: "i32" },
+  hollow_get_system_theme:    { args: [], returns: "i32" },
+  hollow_poll_appearance_event: { args: [], returns: "i32" },
+  hollow_set_soft_keyboard:   { args: ["i32"], returns: "i32" },
+  hollow_set_back_handler:    { args: ["i32"], returns: "i32" },
+  hollow_list_monitors:       { args: ["ptr", "i32"], returns: "i32" },
+  hollow_native_module_load:  { args: ["cstring", "cstring"], returns: "i32" },
+  hollow_native_module_call:  { args: ["i32", "cstring", "cstring", "ptr", "i32"], returns: "i32" },
+  hollow_native_module_unload: { args: ["i32"], returns: "void" },
 } as const;
 
 /** Map platform + arch to the compiled native library filename. */
@@ -287,9 +297,9 @@ async function resolveLibPath(): Promise<string> {
       ...candidatePaths().map(p => `  - ${p}`),
       "",
       "Build it first:",
-      process.platform === "win32" || process.platform === "linux"
+      process.platform === "win32" || process.platform === "linux" || process.platform === "darwin"
         ? "  bun run build"
-        : "  (prebuilt backends are currently provided for Windows and Linux only)",
+        : "  (prebuilt backends are provided for Windows, Linux and macOS only)",
     ].join("\n")
   );
 }
@@ -434,6 +444,46 @@ function toHollowNative(lib: Native): HollowNative {
     if (width <= 0 || height <= 0 || bytes.length < width * height * 4) return 0;
     const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     return s.hollow_clipboard_set_image(width, height, ptr(buffer));
+  };
+
+  flat.hollow_pick_file_async = (mode: number, title: string, filters: string, defaultName: string): number => {
+    return s.hollow_pick_file_async(mode, title, filters, defaultName);
+  };
+  flat.hollow_poll_pick_result = (): string | number => {
+    const required = s.hollow_poll_pick_result(null, 0);
+    if (required === 0) return 0;
+    if (required < 0) return -1;
+    if (required > 65536) return -1;
+    const buffer = Buffer.alloc(required);
+    const result = s.hollow_poll_pick_result(ptr(buffer), buffer.length);
+    if (result === 1) return buffer.toString("utf8", 0, Math.max(0, required - 1));
+    return result;
+  };
+  flat.hollow_list_monitors = (): string => {
+    const probe = Buffer.alloc(1);
+    const required = s.hollow_list_monitors(ptr(probe), 0);
+    if (required <= 1) {
+      const tiny = Buffer.alloc(1);
+      s.hollow_list_monitors(ptr(tiny), tiny.length);
+      return "[]";
+    }
+    const buffer = Buffer.alloc(required);
+    const written = s.hollow_list_monitors(ptr(buffer), buffer.length);
+    if (written <= 1) return "[]";
+    return buffer.toString("utf8", 0, Math.max(0, Math.min(written, buffer.length) - 1));
+  };
+  flat.hollow_native_module_call = (handle: number, method: string, argsJson: string): string | null => {
+    // Plugin methods can have side effects, so call once with a generous buffer
+    // instead of probing with capacity 0 (which would invoke the method twice).
+    let size = 64 * 1024;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const buffer = Buffer.alloc(size);
+      const written = s.hollow_native_module_call(handle, method, argsJson, ptr(buffer), buffer.length);
+      if (written <= 0) return null;
+      if (written <= size) return buffer.toString("utf8", 0, Math.min(written, buffer.length) - 1);
+      size = written;
+    }
+    return null;
   };
 
   return flat as unknown as HollowNative;

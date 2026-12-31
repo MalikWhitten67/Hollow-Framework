@@ -957,6 +957,14 @@ describe("window and lifecycle ABI declarations", () => {
     "hollow_enable_file_drop",
     "hollow_clipboard_get_image",
     "hollow_clipboard_set_image",
+    "hollow_pick_file_async",
+    "hollow_get_system_theme",
+    "hollow_set_soft_keyboard",
+    "hollow_set_back_handler",
+    "hollow_list_monitors",
+    "hollow_native_module_load",
+    "hollow_native_module_call",
+    "hollow_native_module_unload",
   ];
   const SHARED_SYMBOLS = [
     "hollow_poll_lifecycle_event",
@@ -966,6 +974,8 @@ describe("window and lifecycle ABI declarations", () => {
     "hollow_get_drop_position",
     "hollow_drop_event_pop",
     "hollow_poll_url",
+    "hollow_poll_pick_result",
+    "hollow_poll_appearance_event",
   ];
 
   test("Core/hollow.h, the Bun FFI schema, the QuickJS bridge and every backend declare the new symbols", () => {
@@ -981,6 +991,7 @@ describe("window and lifecycle ABI declarations", () => {
       join(root, "Core", "win32", "windows.c"),
       join(root, "Core", "linux", "linux.c"),
       join(root, "Core", "android", "android.c"),
+      join(root, "Core", "macos", "macos.m"),
       join(root, "test", "quickjs_stub_backend.c"),
     ].map((file) => readFileSync(file, "utf8"));
     const coreSource = readFileSync(join(root, "Core", "common", "hollow_core.c"), "utf8");

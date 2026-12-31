@@ -44,7 +44,7 @@ jobs:
         run: bun install
       - name: Build Linux native library
         run: bun run build
-      - name: Check the Linux library exports all 114 ABI symbols
+      - name: Check the Linux library exports all 124 ABI symbols
         run: |
           lib=Core/build/libhollow-linux-x86_64.so
           test -f "$lib"
@@ -82,7 +82,7 @@ jobs:
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           bun run build
           if (-not (Test-Path Core/build/hollow.dll)) { throw "Core/build/hollow.dll was not produced" }
-      - name: Check the DLL exports all 114 ABI symbols
+      - name: Check the DLL exports all 124 ABI symbols
         shell: pwsh
         run: |
           $text = & "C:\msys64\mingw64\bin\objdump.exe" -p Core/build/hollow.dll | Out-String
@@ -92,3 +92,24 @@ jobs:
           "ABI symbols: $($expected.Count) expected, $($exports.Count) exported"
           $missing = $expected | Where-Object { $exports -notcontains $_ }
           if ($missing) { throw "Missing exports: $($missing -join ', ')" }
+
+  native-macos-build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install
+      - name: Build macOS native library and executable
+        run: bun run build
+      - name: Check the dylib exports all 124 ABI symbols
+        run: |
+          lib=$(ls Core/build/libhollow-darwin-*.dylib)
+          test -f "$lib"
+          nm -gU "$lib" | awk '{print $3}' | sed 's/^_//' | grep -E '^hollow_' | sort -u > /tmp/defined.txt
+          grep -oE 'HOLLOW_EXPORT[^(]*\b(hollow_[a-z0-9_]+)\(' Core/hollow.h | grep -oE 'hollow_[a-z0-9_]+' | sort -u > /tmp/expected.txt
+          echo "ABI symbols: $(wc -l < /tmp/expected.txt)"
+          comm -23 /tmp/expected.txt /tmp/defined.txt > /tmp/missing.txt
+          if [ -s /tmp/missing.txt ]; then echo "Missing exports:"; cat /tmp/missing.txt; exit 1; fi

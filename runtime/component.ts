@@ -77,7 +77,7 @@ let renderingComponents = false;
 export function getCurrentComponent() {
   return currentComponent;
 }
-/** Applies state updates queued for an instance before it renders. */export function applyPendingUpdates(instance: ComponentInstance): void {  for (const slot of instance.hooks) {    const pending = slot.pending;    if (!pending?.length) continue;    let value = slot.value;    for (const update of pending) value = update(value);    slot.value = value;    slot.pending = undefined;    instance.dirty = true;  }}
+/** Applies state updates queued for an instance before it renders. */export function applyPendingUpdates(instance: ComponentInstance): void {  for (const slot of instance.hooks) {    const pending = slot.pending;    if (!pending?.length) continue;    let value = slot.value;    for (const update of pending) value = update(value);    slot.value = value;    slot.pending = undefined;    instance.dirty = true;  }}
 export function beginComponentPass() {
   renderingComponents = true;
   recordedComponents = [];
@@ -174,7 +174,7 @@ function acquireInstance(type: Function, id: string): ComponentInstance {
 
     instances.set(id, instance);
   }
-  // Direct callers of render() may omit beginRender(); preserve the same  // render-phase behavior by applying queued updates lazily here.  applyPendingUpdates(instance);
+  // Direct callers of render() may omit beginRender(); preserve the same  // render-phase behavior by applying queued updates lazily here.  applyPendingUpdates(instance);
   return instance;
 }
 
@@ -285,7 +285,7 @@ export function useErrorBoundaryState(): ErrorBoundaryState {
   }
   return ensureBoundaryState(currentComponent);
 }
-export interface SuspenseState {  pending: boolean;}export function useSuspenseState(): SuspenseState {  if (!currentComponent) throw new Error("Suspense must be rendered as a component.");  const instance = currentComponent;  if (!instance.suspense) instance.suspense = { pending: false };  return instance.suspense;}export function suspendBoundary(id: string, promise: PromiseLike<unknown>): void {  const instance = instances.get(id);  if (!instance) return;  const state = instance.suspense ?? (instance.suspense = { pending: false });  if (state.promise === promise && state.pending) return;  state.pending = true;  state.promise = promise;  promise.then(    () => {      if (state.promise !== promise) return;      state.pending = false;      state.promise = undefined;      instance.dirty = true;      requestRender();    },    () => {      if (state.promise !== promise) return;      state.pending = false;      state.promise = undefined;      instance.dirty = true;      requestRender();    },  );}
+export interface SuspenseState {  pending: boolean;}export function useSuspenseState(): SuspenseState {  if (!currentComponent) throw new Error("Suspense must be rendered as a component.");  const instance = currentComponent;  if (!instance.suspense) instance.suspense = { pending: false };  return instance.suspense;}export function suspendBoundary(id: string, promise: PromiseLike<unknown>): void {  const instance = instances.get(id);  if (!instance) return;  const state = instance.suspense ?? (instance.suspense = { pending: false });  if (state.promise === promise && state.pending) return;  state.pending = true;  state.promise = promise;  promise.then(    () => {      if (state.promise !== promise) return;      state.pending = false;      state.promise = undefined;      instance.dirty = true;      requestRender();    },    () => {      if (state.promise !== promise) return;      state.pending = false;      state.promise = undefined;      instance.dirty = true;      requestRender();    },  );}
 /** Records a descendant failure on a boundary instance so its next render shows the fallback. */
 export function failBoundary(id: string, error: unknown): void {
   const instance = instances.get(id);

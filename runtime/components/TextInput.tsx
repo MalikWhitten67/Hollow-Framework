@@ -3,6 +3,7 @@ import { readClipboardText, writeClipboardText } from "../clipboard";
 import { nextWordBoundary, previousWordBoundary } from "../text-edit";
 import { measureText } from "../measure";
 import { useTheme } from "../styling/theme";
+import { syncSoftKeyboard } from "../platform";
 import type { HollowNodeHandle, Ref } from "../refs";
 
 /** Imperative handle exposed by TextInput and TextArea refs. */
@@ -184,7 +185,7 @@ export function TextInput(props: TextInputProps) {
       aria-invalid={invalid || props["aria-invalid"] || undefined} aria-label={props["aria-label"]}
       aria-labelledby={props["aria-labelledby"]} aria-describedby={props["aria-describedby"]}
       focusable={!disabled} tabIndex={disabled ? -1 : 0}
-      onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); anchor.current = null; selecting.current = false; latest.current.onBlur?.(); }}
+      onFocus={() => { setFocused(true); syncSoftKeyboard(true); }} onBlur={() => { setFocused(false); anchor.current = null; selecting.current = false; syncSoftKeyboard(false); latest.current.onBlur?.(); }}
       onMouseDown={(x: number) => { cursor.current = positionAt(x); anchor.current = null; selecting.current = true; refreshSelection(); }}
       onMouseMove={(x: number) => { if (!selecting.current) return; if (anchor.current === null) anchor.current = cursor.current; cursor.current = positionAt(x); refreshSelection(); }}
       onMouseUp={() => { selecting.current = false; }}

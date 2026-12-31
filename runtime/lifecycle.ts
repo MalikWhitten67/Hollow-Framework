@@ -6,8 +6,8 @@
  * tick drains them with pollLifecycleEvents() and updates the app state that
  * useAppState() and onAppLifecycle() expose.
  */
-import type { HollowNative } from "./host";
-import { useEffect, useState } from "./hooks";
+import { getHollowHostOrNull, type HollowNative } from "./host";
+import { useEffect, useRef, useState } from "./hooks";
 import { setActiveWindowId } from "./window";
 
 /** Lifecycle event codes packed into the low byte of hollow_poll_lifecycle_event(). */
@@ -16,8 +16,10 @@ export const LIFECYCLE_BLUR = 2;
 export const LIFECYCLE_BACKGROUND = 3;
 export const LIFECYCLE_FOREGROUND = 4;
 export const LIFECYCLE_QUIT = 5;
+/** Android Back button press, delivered when a JS Back handler is registered. */
+export const LIFECYCLE_BACK = 6;
 
-export type AppLifecycleEventType = "focus" | "blur" | "background" | "foreground" | "quit";
+export type AppLifecycleEventType = "focus" | "blur" | "background" | "foreground" | "quit" | "back";
 
 /**
  * active     focused window owns the app
@@ -48,11 +50,50 @@ const EVENT_TYPES: Record<number, AppLifecycleEventType> = {
   [LIFECYCLE_BACKGROUND]: "background",
   [LIFECYCLE_FOREGROUND]: "foreground",
   [LIFECYCLE_QUIT]: "quit",
+  [LIFECYCLE_BACK]: "back",
 };
 
 let currentState: AppLifecycleState = { state: "active", focused: true, windowId: 0 };
 const eventListeners = new Set<AppLifecycleListener>();
 const stateListeners = new Set<() => void>();
+const backListeners = new Set<() => void>();
+let nativeBackHandlerEnabled = false;
+
+function updateNativeBackHandler(enabled: boolean): void {
+  nativeBackHandlerEnabled = enabled;
+  const host = getHollowHostOrNull();
+  if (!host) return;
+  host.initNative()
+    .then((native) => {
+      try {
+        if (typeof native.hollow_set_back_handler === "function") {
+          native.hollow_set_back_handler(enabled ? 1 : 0);
+        }
+      } catch { /* unsupported backend */ }
+    })
+    .catch(() => undefined);
+}
+
+/**
+ * Subscribes to the Android Back button. Registering a handler claims Back
+ * (hollow_set_back_handler(1)) so the activity does not close; the listener
+ * runs when the user presses Back. Returns an unsubscribe function.
+ */
+export function onBackButton(listener: () => void): () => void {
+  backListeners.add(listener);
+  if (!nativeBackHandlerEnabled) updateNativeBackHandler(true);
+  return () => {
+    backListeners.delete(listener);
+    if (backListeners.size === 0 && nativeBackHandlerEnabled) updateNativeBackHandler(false);
+  };
+}
+
+/** Component hook that registers a Back button handler for its lifetime. */
+export function useBackButton(handler: () => void): void {
+  const latest = useRef(handler);
+  latest.current = handler;
+  useEffect(() => onBackButton(() => latest.current()), []);
+}
 
 /** Decodes a packed hollow_poll_lifecycle_event() value; null for 0/unknown. */
 export function parseLifecycleCode(code: number): AppLifecycleEvent | null {
@@ -132,6 +173,10 @@ export function dispatchLifecycleEvent(event: AppLifecycleEvent): void {
     case "quit":
       next = { state: "closed", focused: false, windowId: windowId || prev.windowId };
       break;
+    case "back":
+      // Back does not change focus/app-state; it only notifies listeners.
+      next = prev;
+      break;
     default:
       return;
   }
@@ -144,6 +189,15 @@ export function dispatchLifecycleEvent(event: AppLifecycleEvent): void {
       listener({ type, windowId });
     } catch (error) {
       try { console.error("[Hollow] Lifecycle listener failed:", error); } catch { /* no console */ }
+    }
+  }
+  if (type === "back") {
+    for (const listener of Array.from(backListeners)) {
+      try {
+        listener();
+      } catch (error) {
+        try { console.error("[Hollow] Back button handler failed:", error); } catch { /* no console */ }
+      }
     }
   }
 }

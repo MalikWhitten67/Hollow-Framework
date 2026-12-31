@@ -58,6 +58,7 @@ import {
   type WindowController,
 } from "./window";
 import { pollLifecycleEvents } from "./lifecycle";
+import { pollAppearanceEvents } from "./appearance";
 import { pollUrlEvents } from "./deeplinks";
 import { enableFileDrop, pollFileDropEvents } from "./dnd";
 import { updateCursor, cursorCode , computeCursor} from "./cursor";
@@ -894,6 +895,7 @@ export async function createWindow(
     pollLifecycleEvents(native);
     pollFileDropEvents(native);
     pollUrlEvents(native);
+    pollAppearanceEvents(native);
   });
   if (getActiveWindowId() !== activeBefore) {
     // Focus moved to another window: refresh the shared fullscreen state for it.

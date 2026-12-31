@@ -463,6 +463,81 @@ HOLLOW_EXPORT int hollow_poll_url(char *buffer, int capacity) {
     return required;
 }
 
+/* Asynchronous picker results and OS appearance changes. Backends push both
+   through the shared FIFO queues and the TS runtime polls them from its tick. */
+
+typedef struct HollowPickResult {
+    char *path;
+    int ok;
+    struct HollowPickResult *next;
+} HollowPickResult;
+
+static HollowPickResult *pick_head = NULL;
+static HollowPickResult *pick_tail = NULL;
+
+/* Internal: backends enqueue a completed async pick (ok = 0 cancel/error). */
+void hollow_platform_push_pick_result(int ok, const char *path) {
+    HollowPickResult *node = (HollowPickResult *)calloc(1, sizeof(HollowPickResult));
+    if (!node) return;
+    node->ok = ok && path && *path ? 1 : 0;
+    if (node->ok) {
+        node->path = hollow_strdup(path);
+        if (!node->path) { free(node); return; }
+    }
+    if (pick_tail) pick_tail->next = node;
+    else pick_head = node;
+    pick_tail = node;
+}
+
+HOLLOW_EXPORT int hollow_poll_pick_result(char *buffer, int capacity) {
+    if (!pick_head) return 0;
+    HollowPickResult *node = pick_head;
+    if (!node->ok) {
+        pick_head = node->next;
+        if (!pick_head) pick_tail = NULL;
+        free(node);
+        return -1;
+    }
+    int required = (int)strlen(node->path) + 1;
+    if (!buffer || capacity < required) return required;
+    memcpy(buffer, node->path, (size_t)required);
+    pick_head = node->next;
+    if (!pick_head) pick_tail = NULL;
+    free(node->path);
+    free(node);
+    return 1;
+}
+
+#define HOLLOW_MAX_APPEARANCE_EVENTS 64
+static int appearance_events[HOLLOW_MAX_APPEARANCE_EVENTS];
+static int appearance_read = 0;
+static int appearance_write = 0;
+static int appearance_count = 0;
+
+/* Internal: backends enqueue 1 = light, 2 = dark when the OS theme changes. */
+void hollow_platform_push_appearance(int theme) {
+    if (theme != 1 && theme != 2) return;
+    if (appearance_count > 0) {
+        int last = (appearance_write + HOLLOW_MAX_APPEARANCE_EVENTS - 1) % HOLLOW_MAX_APPEARANCE_EVENTS;
+        if (appearance_events[last] == theme) return;
+    }
+    if (appearance_count >= HOLLOW_MAX_APPEARANCE_EVENTS) {
+        appearance_read = (appearance_read + 1) % HOLLOW_MAX_APPEARANCE_EVENTS;
+        appearance_count--;
+    }
+    appearance_events[appearance_write] = theme;
+    appearance_write = (appearance_write + 1) % HOLLOW_MAX_APPEARANCE_EVENTS;
+    appearance_count++;
+}
+
+HOLLOW_EXPORT int hollow_poll_appearance_event(void) {
+    if (appearance_count <= 0) return 0;
+    int theme = appearance_events[appearance_read];
+    appearance_read = (appearance_read + 1) % HOLLOW_MAX_APPEARANCE_EVENTS;
+    appearance_count--;
+    return theme;
+}
+
 /* Internal: save/restore the shared paint command queue so backends can keep
    one command buffer per OS window and swap it when the active window
    changes. */

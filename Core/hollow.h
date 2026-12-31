@@ -261,6 +261,7 @@ HOLLOW_EXPORT void  hollow_set_cursor(int type);
 #define HOLLOW_LIFECYCLE_BACKGROUND  3
 #define HOLLOW_LIFECYCLE_FOREGROUND  4
 #define HOLLOW_LIFECYCLE_QUIT        5
+#define HOLLOW_LIFECYCLE_BACK        6
 
 /* Window creation flags for hollow_create_window_ex(). */
 #define HOLLOW_WINDOW_FRAMELESS  1
@@ -327,6 +328,44 @@ HOLLOW_EXPORT int   hollow_poll_url(char *buffer, int capacity);
    success. */
 HOLLOW_EXPORT int   hollow_clipboard_get_image(int *width, int *height, char *buffer, int capacity);
 HOLLOW_EXPORT int   hollow_clipboard_set_image(int width, int height, const void *rgba);
+
+/* Asynchronous file/folder picker results (Android and other hosts whose
+   native dialogs are asynchronous). hollow_pick_file_async() takes mode
+   0 = open file, 1 = save file, 2 = folder, the same filter encoding as
+   hollow_open_file_dialog(), and returns a request id (0 unsupported).
+   hollow_poll_pick_result() returns 0 when none is ready, -1 after popping a
+   cancelled/failed request, 1 after popping a successful path into buffer,
+   or the required size (> 1) without popping when buffer is NULL/short. */
+HOLLOW_EXPORT int   hollow_pick_file_async(int mode, const char *title, const char *filters, const char *default_name);
+HOLLOW_EXPORT int   hollow_poll_pick_result(char *buffer, int capacity);
+
+/* OS appearance and display information. hollow_get_system_theme() returns
+   1 = light, 2 = dark, 0 = unknown. hollow_poll_appearance_event() returns
+   0 when unchanged, otherwise 1 = light or 2 = dark. */
+HOLLOW_EXPORT int   hollow_get_system_theme(void);
+HOLLOW_EXPORT int   hollow_poll_appearance_event(void);
+
+/* Mobile input hooks. hollow_set_soft_keyboard(visible) shows/hides the IME
+   and hollow_set_back_handler(enabled) claims the Android Back button;
+   both return 1 when supported by the backend, 0 otherwise. The Back event
+   arrives through hollow_poll_lifecycle_event() as HOLLOW_LIFECYCLE_BACK. */
+HOLLOW_EXPORT int   hollow_set_soft_keyboard(int visible);
+HOLLOW_EXPORT int   hollow_set_back_handler(int enabled);
+
+/* Monitor list as a JSON array of {name, x, y, width, height, workX, workY,
+   workWidth, workHeight, scale, primary}. Returns the required size
+   including the NUL terminator and copies when buffer/capacity allows. */
+HOLLOW_EXPORT int   hollow_list_monitors(char *buffer, int capacity);
+
+/* Native module escape hatch. A module is a shared library exporting
+   const char *hollow_plugin_invoke(const char *method, const char *args_json)
+   (returning a JSON string) and optionally void hollow_plugin_dispose(void).
+   load() returns a handle (> 0) or 0 on failure. call() writes the returned
+   JSON into buffer and returns the required size including the NUL, or 0 for
+   an unknown handle; with NULL/short buffer it only reports the size. */
+HOLLOW_EXPORT int   hollow_native_module_load(const char *path, const char *name);
+HOLLOW_EXPORT int   hollow_native_module_call(int handle, const char *method, const char *args_json, char *buffer, int capacity);
+HOLLOW_EXPORT void  hollow_native_module_unload(int handle);
 
 #ifdef __cplusplus
 }

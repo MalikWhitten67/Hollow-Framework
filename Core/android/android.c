@@ -1563,20 +1563,106 @@ HOLLOW_EXPORT int hollow_measure_text(const char *text, int font_size) {
     return (int)ceilf(physical / density_scale() - 0.0001f);
 }
 
-HOLLOW_EXPORT int hollow_clipboard_set_text(const char *text) {
-    (void)text;
-    /* TODO(POC): forward through JNI to android.content.ClipboardManager. */
+/* ---------------------------------------------------------
+   Java host hooks (installed by android_jni.c)
+   --------------------------------------------------------- */
+
+static const HollowAndroidHooks *g_hooks = NULL;
+
+void hollow_android_set_hooks(const HollowAndroidHooks *hooks) {
+    g_hooks = hooks;
+}
+
+void hollow_android_push_pick_result(int ok, const char *path) {
+    hollow_platform_push_pick_result(ok, path);
+}
+
+void hollow_android_handle_back(void) {
+    if (g_window_id == 0) return;
+    hollow_platform_push_lifecycle(HOLLOW_LIFECYCLE_BACK, g_window_id);
+}
+
+static int g_back_handler_enabled = 0;
+
+void hollow_android_set_back_enabled(int enabled) {
+    g_back_handler_enabled = enabled ? 1 : 0;
+}
+
+int hollow_android_back_handler_enabled(void) {
+    return g_back_handler_enabled;
+}
+
+static int android_query_theme(void) {
+    if (g_hooks && g_hooks->get_system_theme) {
+        int theme = g_hooks->get_system_theme(g_hooks->user);
+        if (theme == 1 || theme == 2) return theme;
+    }
     return 0;
+}
+
+HOLLOW_EXPORT int hollow_get_system_theme(void) {
+    return android_query_theme();
+}
+
+void hollow_android_push_theme(void) {
+    static int last_theme = -1;
+    int theme = android_query_theme();
+    if (theme == 0) return;
+    if (last_theme != -1 && theme != last_theme) hollow_platform_push_appearance(theme);
+    last_theme = theme;
+}
+
+/* ---------------------------------------------------------
+   Clipboard (Java ClipboardManager via hooks, plus in-process fallback)
+   --------------------------------------------------------- */
+
+HOLLOW_EXPORT int hollow_clipboard_set_text(const char *text) {
+    if (!g_hooks || !g_hooks->clipboard_set_text || !text) return 0;
+    return g_hooks->clipboard_set_text(g_hooks->user, text) ? 1 : 0;
 }
 
 HOLLOW_EXPORT int hollow_clipboard_get_text(char *buffer, int capacity) {
-    (void)buffer; (void)capacity;
-    return 0;
+    if (buffer && capacity > 0) buffer[0] = '\0';
+    if (!g_hooks || !g_hooks->clipboard_get_text) return 0;
+    char *text = g_hooks->clipboard_get_text(g_hooks->user);
+    if (!text) return 0;
+    size_t len = strlen(text);
+    if (len > 0x7ffffff0u) { free(text); return 0; }
+    int required = (int)len + 1;
+    if (buffer && capacity >= required) {
+        memcpy(buffer, text, len);
+        buffer[len] = '\0';
+    }
+    free(text);
+    return required;
 }
 
-HOLLOW_EXPORT int hollow_clipboard_get_image(int *width, int *height, char *buffer, int capacity) {
-    if (width) *width = 0;
-    if (height) *height = 0;
+/* Pulls a PNG from the Java clipboard and refreshes the local RGBA cache. */
+static void android_refresh_clipboard_image_from_java(void) {
+    if (!g_hooks || !g_hooks->clipboard_get_png) return;
+    int png_len = 0;
+    unsigned char *png = g_hooks->clipboard_get_png(g_hooks->user, &png_len);
+    if (!png) return;
+    if (png_len > 0) {
+        int w = 0, h = 0, comp = 0;
+        unsigned char *pixels = stbi_load_from_memory(png, png_len, &w, &h, &comp, 4);
+        if (pixels && w > 0 && h > 0 && w <= HOLLOW_PNG_MAX_DIM && h <= HOLLOW_PNG_MAX_DIM) {
+            size_t bytes = (size_t)w * (size_t)h * 4u;
+            unsigned char *copy = (unsigned char *)malloc(bytes);
+            if (copy) {
+                memcpy(copy, pixels, bytes);
+                free(g_clipboard_image);
+                g_clipboard_image = copy;
+                g_clipboard_image_w = w;
+                g_clipboard_image_h = h;
+            }
+        }
+        if (pixels) stbi_image_free(pixels);
+    }
+    free(png);
+}
+
+static int android_copy_clipboard_image(int *width, int *height, char *buffer, int capacity) {
     if (!g_clipboard_image || g_clipboard_image_w <= 0 || g_clipboard_image_h <= 0) return 0;
     long long bytes = (long long)g_clipboard_image_w * (long long)g_clipboard_image_h * 4;
     if (bytes <= 0 || bytes > 0x7fffffffLL) return 0;
@@ -1586,6 +1672,13 @@ HOLLOW_EXPORT int hollow_clipboard_get_image(int *width, int *height, char *buff
     if (buffer && capacity >= required)
         memcpy(buffer, g_clipboard_image, (size_t)required);
     return required;
+}
+
+HOLLOW_EXPORT int hollow_clipboard_get_image(int *width, int *height, char *buffer, int capacity) {
+    if (width) *width = 0;
+    if (height) *height = 0;
+    android_refresh_clipboard_image_from_java();
+    return android_copy_clipboard_image(width, height, buffer, capacity);
 }
 
 HOLLOW_EXPORT int hollow_clipboard_set_image(int width, int height, const void *rgba) {
@@ -1600,16 +1693,25 @@ HOLLOW_EXPORT int hollow_clipboard_set_image(int width, int height, const void *
     g_clipboard_image = copy;
     g_clipboard_image_w = width;
     g_clipboard_image_h = height;
+
+    /* Publish to the real Android clipboard as PNG so other apps can paste. */
+    if (g_hooks && g_hooks->clipboard_set_png) {
+        int png_len = 0;
+        unsigned char *png = hollow_encode_png_rgba((const unsigned char *)rgba, width, height, &png_len);
+        if (png) {
+            g_hooks->clipboard_set_png(g_hooks->user, png, png_len);
+            free(png);
+        }
+    }
     return 1;
 }
 
+/* Synchronous pickers are not available on Android (activities are async). */
 HOLLOW_EXPORT int hollow_pick_folder(char *buffer, int capacity) {
-    (void)buffer; (void)capacity;
+    if (buffer && capacity > 0) buffer[0] = '\0';
     return 0;
 }
 
-/* File dialogs, notifications and system tray are not implemented on Android
-   yet; callers get the unavailable result (0) and no events. */
 HOLLOW_EXPORT int hollow_open_file_dialog(char *buffer, int capacity, const char *title, const char *filters) {
     (void)title; (void)filters;
     if (buffer && capacity > 0) buffer[0] = '\0';
@@ -1623,10 +1725,12 @@ HOLLOW_EXPORT int hollow_save_file_dialog(char *buffer, int capacity, const char
 }
 
 HOLLOW_EXPORT int hollow_notify(const char *title, const char *body) {
-    (void)title; (void)body;
-    return 0;
+    if (!g_hooks || !g_hooks->notify) return 0;
+    g_hooks->notify(g_hooks->user, title ? title : "", body ? body : "");
+    return 1;
 }
 
+/* No system tray on Android (apps have no persistent tray surface). */
 HOLLOW_EXPORT int hollow_tray_show(const char *tooltip, const char *icon_path) {
     (void)tooltip; (void)icon_path;
     return 0;
@@ -1637,6 +1741,99 @@ HOLLOW_EXPORT void hollow_tray_hide(void) {
 
 HOLLOW_EXPORT int hollow_tray_get_event(void) {
     return 0;
+}
+
+/* ---------------------------------------------------------
+   Async picker, IME, Back button, displays and native modules
+   --------------------------------------------------------- */
+
+static int android_pick_request_id = 0;
+
+HOLLOW_EXPORT int hollow_pick_file_async(int mode, const char *title, const char *filters, const char *default_name) {
+    if (mode < 0 || mode > 2) return 0;
+    if (!g_hooks || !g_hooks->pick_async) return 0;
+    if (!g_hooks->pick_async(g_hooks->user, mode, title ? title : "",
+                             filters ? filters : "", default_name ? default_name : ""))
+        return 0;
+    android_pick_request_id++;
+    if (android_pick_request_id <= 0) android_pick_request_id = 1;
+    return android_pick_request_id;
+}
+
+HOLLOW_EXPORT int hollow_set_soft_keyboard(int visible) {
+    if (!g_hooks || !g_hooks->set_soft_keyboard) return 0;
+    return g_hooks->set_soft_keyboard(g_hooks->user, visible ? 1 : 0) ? 1 : 0;
+}
+
+HOLLOW_EXPORT int hollow_set_back_handler(int enabled) {
+    if (!g_hooks || !g_hooks->set_back_handler) return 0;
+    int ok = g_hooks->set_back_handler(g_hooks->user, enabled ? 1 : 0) ? 1 : 0;
+    if (ok) g_back_handler_enabled = enabled ? 1 : 0;
+    return ok;
+}
+
+HOLLOW_EXPORT int hollow_list_monitors(char *buffer, int capacity) {
+    double scale = (double)density_scale();
+    int w = g_client_w > 0 ? g_client_w : (int)((double)g_surface_w / scale + 0.5);
+    int h = g_client_h > 0 ? g_client_h : (int)((double)g_surface_h / scale + 0.5);
+    if (w <= 0) w = 360;
+    if (h <= 0) h = 640;
+    char json[512];
+    snprintf(json, sizeof(json),
+        "[{\"name\":\"Android Display\",\"x\":0,\"y\":0,\"width\":%d,\"height\":%d,"
+        "\"workX\":0,\"workY\":0,\"workWidth\":%d,\"workHeight\":%d,"
+        "\"scale\":%.3f,\"primary\":true}]",
+        w, h, w, h, scale);
+    int required = (int)strlen(json) + 1;
+    if (buffer && capacity >= required && capacity > 0) memcpy(buffer, json, (size_t)required);
+    else if (buffer && capacity > 0) buffer[0] = '\0';
+    return required;
+}
+
+#define ANDROID_MAX_NATIVE_MODULES 32
+typedef struct AndroidNativeModule {
+    char *name;
+} AndroidNativeModule;
+static AndroidNativeModule g_native_modules[ANDROID_MAX_NATIVE_MODULES];
+
+HOLLOW_EXPORT int hollow_native_module_load(const char *path, const char *name) {
+    (void)path;
+    if (!g_hooks || !g_hooks->call_native) return 0;
+    const char *source = (name && *name) ? name : path;
+    if (!source || !*source) return 0;
+    size_t len = strlen(source);
+    for (int i = 0; i < ANDROID_MAX_NATIVE_MODULES; i++) {
+        if (!g_native_modules[i].name) {
+            char *copy = (char *)malloc(len + 1);
+            if (!copy) return 0;
+            memcpy(copy, source, len + 1);
+            g_native_modules[i].name = copy;
+            return i + 1;
+        }
+    }
+    return 0;
+}
+
+HOLLOW_EXPORT int hollow_native_module_call(int handle, const char *method, const char *args_json, char *buffer, int capacity) {
+    if (handle <= 0 || handle > ANDROID_MAX_NATIVE_MODULES) return 0;
+    AndroidNativeModule *mod = &g_native_modules[handle - 1];
+    if (!mod->name || !g_hooks || !g_hooks->call_native) return 0;
+    char *result = g_hooks->call_native(g_hooks->user, mod->name, method ? method : "", args_json ? args_json : "{}");
+    const char *text = result ? result : "null";
+    size_t len = strlen(text);
+    if (len > 0x7ffffff0u) len = 0x7ffffff0u;
+    int required = (int)len + 1;
+    if (buffer && capacity >= required && capacity > 0) memcpy(buffer, text, len + 1);
+    else if (buffer && capacity > 0) buffer[0] = '\0';
+    free(result);
+    return required;
+}
+
+HOLLOW_EXPORT void hollow_native_module_unload(int handle) {
+    if (handle <= 0 || handle > ANDROID_MAX_NATIVE_MODULES) return;
+    AndroidNativeModule *mod = &g_native_modules[handle - 1];
+    free(mod->name);
+    mod->name = NULL;
 }
 
 /* Native audio/video playback is not implemented on this backend yet. */

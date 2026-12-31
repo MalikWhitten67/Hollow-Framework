@@ -9,10 +9,13 @@ No WebView, no Bun on the device, no `bun:ffi` in the APK.
 > **Status:** the JavaScript side is verified end-to-end on Linux, and the
 > Android C files (`android.c`, `android_jni.c`, `hollow_quickjs.c`) are
 > compile- and link-checked on Linux with gcc against stub NDK headers plus a
-> real OpenJDK `jni.h` (see [Verification](#verification)). The APK itself has
-> **not** been built here because this workspace has no Android SDK/NDK/JDK;
-> treat the first `gradle assembleDebug` on your PC as the real test of the
-> Android layer.
+> real OpenJDK `jni.h` (see [Verification](#verification)). Section G added the
+> soft keyboard on focus, the Back button hook, non-ASCII text through the
+> shared font engine, clipboard text/images, the asynchronous SAF picker, the
+> QuickJS `fetch`/filesystem/native-module bridge and release signing. The APK
+> itself has **not** been built here because this workspace has no Android
+> SDK/NDK/JDK; treat the first `gradle assembleDebug` (or `--release`) on your
+> PC as the real test of the Android layer.
 
 ## What is in the POC
 
@@ -20,9 +23,9 @@ No WebView, no Bun on the device, no `bun:ffi` in the APK.
 | --- | --- | --- |
 | Demo app (TSX) | demo/app.tsx` | Header, gradient hero card, host-clock timer, tap panel, keyboard/IME status, library `Button` |
 | Bundle script | build/android/bundle.ts` | `bun run build:android` → build/android/app/src/main/assets/hollow-app.js` (single IIFE, ~92 KB) |
-| QuickJS host | `Core/quickjs/hollow_quickjs.{c,h}` | Platform-neutral embedder; installs `__hollowNative` (all 114 ABI calls) and `__hollowHost` (`platform`, `setTimeout`, `clearTimeout`, `log`, `now`, plus the Android asset/cache helpers `resolvePath`, `readFileBase64`, `writeCacheFile`, `deleteFile`, `clearCacheFiles`; no storage backend, so `useStoredState`/`createSettings` stay in memory for the session) |
+| QuickJS host | `Core/quickjs/hollow_quickjs.{c,h}` | Platform-neutral embedder; installs `__hollowNative` (all 124 ABI calls) and `__hollowHost` (`platform`, `setTimeout`, `clearTimeout`, `log`, `now`, the Android asset/cache helpers `resolvePath`, `readFileBase64`, `writeCacheFile`, `deleteFile`, `clearCacheFiles`, the filesystem bridge `fsPaths`/`fsReadBase64`/`fsWriteBase64`/`fsStat`/`fsList`/`fsMkdir`/`fsRemove`/`fsRename`, the networking bridge `httpRequest` and the native-module bridge `callNative`; no storage backend, so `useStoredState`/`createSettings` stay in memory for the session) |
 | Vendored QuickJS | `Core/quickjs/vendor/` | QuickJS 2025-09-13 (17 files, unmodified apart from line endings) |
-| Android backend | `Core/android/android.c` | Software renderer straight into `ANativeWindow_lock` RGBA_8888 buffers: rect, gradient, roundrect (1px AA), text (5x7 bitmap fallback plus stb_truetype fonts with COLR/CPAL color and CBDT/CBLC bitmap emoji) with clip + ellipsis, PNG/JPEG/GIF/BMP/WebP image decoding through stb_image with a 12-entry path+mtime LRU cache, bilinear premultiplied-alpha sampling and clip/alpha support, affine transforms (inverse-mapped software rasterizer for rect, gradient, roundrect, text and images), rounded clipping with 1px antialiased coverage on untransformed and transformed draws, box shadows through a signed-distance software falloff (untransformed when the element is transformed); all 114 Hollow ABI symbols |
+| Android backend | `Core/android/android.c` | Software renderer straight into `ANativeWindow_lock` RGBA_8888 buffers: rect, gradient, roundrect (1px AA), text (5x7 bitmap fallback plus stb_truetype fonts with COLR/CPAL color and CBDT/CBLC bitmap emoji) with clip + ellipsis, PNG/JPEG/GIF/BMP/WebP image decoding through stb_image with a 12-entry path+mtime LRU cache, bilinear premultiplied-alpha sampling and clip/alpha support, affine transforms (inverse-mapped software rasterizer for rect, gradient, roundrect, text and images), rounded clipping with 1px antialiased coverage on untransformed and transformed draws, box shadows through a signed-distance software falloff (untransformed when the element is transformed); UTF-8 text measurement/rendering including non-ASCII when a font is registered; all 124 Hollow ABI symbols |
 | JNI adapter | `Core/android/android_jni.c` | `Java_com_vaderjs_hollow_HollowNative_*` exports; logs under tags `HollowJNI` / `HollowJS` |
 | CMake build | `Core/android/CMakeLists.txt` | Static `hollow_quickjs` + shared `hollow` (`libhollow.so`), linked against `liblog`, `libandroid` and `libm` |
 | Java shell | build/android/app/src/main/java/com/vaderjs/hollow/` | `MainActivity` (asset loading, `Choreographer` pump), `HollowView` (`SurfaceView`, touch, hardware keys, IME), `HollowNative` (JNI declarations) |
@@ -50,7 +53,12 @@ Steps:
    ```
 
    This rewrites build/android/app/src/main/assets/hollow-app.js`. Re-run it after
-   every change to demo/app.tsx` or `runtime/`.
+   every change to demo/app.tsx` or `runtime/`. Add `--release` (or
+   `bun run build:android --release`) to run `gradle assembleRelease` instead of
+   `assembleDebug` and copy the result to `dist/<Name>-release.apk`; signing
+   reads `build/android/keystore.properties` or `HOLLOW_KEYSTORE`,
+   `HOLLOW_KEYSTORE_PASSWORD`, `HOLLOW_KEY_ALIAS` and `HOLLOW_KEY_PASSWORD`,
+   and builds an unsigned release APK when none is configured.
 
 2. Build the debug APK:
 
@@ -114,7 +122,7 @@ demo/app.tsx                 MainActivity.onCreate
 runtime/quickjs-api.ts → runtime/api.ts                 │  (inside libhollow.so)
   hooks, JSX, layout, paint, events                     ▼
        │  __hollowNative + __hollowHost       Core/quickjs/hollow_quickjs.c
-       └──────────────────────────────────────►  114 ABI calls + timer table
+       └──────────────────────────────────────►  124 ABI calls + timer table
                                                          │
                                                          ▼
                                               Core/android/android.c
@@ -164,7 +172,7 @@ Verified in this workspace (Linux):
   - `Core/android/android.c`, `Core/android/android_jni.c` and
     `Core/quickjs/hollow_quickjs.c` compile with zero warnings;
   - linking `libhollow_test.so` with `-Wl,--no-undefined` succeeds; all 69
-    `hollow_*` ABI symbols of that earlier build (now 114) from `Core/hollow.h` and all 10
+    `hollow_*` ABI symbols of that earlier build (now 124) from `Core/hollow.h` and all 10
     `Java_com_vaderjs_hollow_HollowNative_*` exports are defined, and nothing
     outside libc/libm is left undefined.
   - The NDK compile error `redefinition of 'hollow_get_scale_factor'` (and the
@@ -178,6 +186,15 @@ Verified in this workspace (Linux):
     links `find_library(ANDROID_LIB android)` in addition to `log` and `m`,
     which resolved the NDK link error `undefined symbol: ANativeWindow_fromSurface`
     and friends.
+- Section G C layers (Linux/WSL, gcc): `Core/common/hollow_core.c`, `Core/android/android.c`,
+  `Core/android/android_jni.c`, `Core/linux/linux.c`, `Core/win32/windows.c`,
+  `Core/macos/macos.m` (export list only), `Core/quickjs/hollow_quickjs.c` and
+  `test/quickjs_stub_backend.c` were syntax/compile-checked; the Linux and stub
+  builds define all 124 `hollow_*` symbols. `Core/macos/macos.m` has not been
+  compiled (no Cocoa SDK here). `bun test` (406 tests across 27 files) covers the
+  JS side of appearance events, monitors, fs, fetch, native modules, the Back
+  hook, the async picker, the soft keyboard and the QuickJS host bridges
+  against in-memory stubs.
 
 Not verified here (no Android SDK/NDK/JDK in this workspace):
 
@@ -186,6 +203,11 @@ Not verified here (no Android SDK/NDK/JDK in this workspace):
 - `gradle assembleDebug`, APK packaging, installing on a device.
 - Java compilation of build/android/app/src/main/java/...` against `android.jar`.
 - On-device rendering, touch, hardware keys and IME behaviour.
+- Real-device behavior of the section G additions: soft keyboard on focus, the
+  Back button hook, the asynchronous SAF picker, clipboard text/images, non-ASCII
+  text with a registered font, the QuickJS `fetch`/filesystem/native-module
+  bridges, and release signing with a real keystore (only the C layers were
+  compile-checked, plus in-memory JS tests for the bridge behavior).
 
 ## Known POC limitations
 
@@ -193,11 +215,22 @@ Not verified here (no Android SDK/NDK/JDK in this workspace):
   `ANativeWindow_lock`; no EGL, Skia, animation scheduling, or partial damage.
   The frame loop runs as fast as `Choreographer` delivers callbacks while JS
   holds a timer (the demo's 100 ms clock).
-- **Text:** built-in 5×7 bitmap font, ASCII only (other code points draw as
-  `?`), no bold/italic/underline, no real shaping or system fonts. Layout
-  measurement matches this bitmap font, not a real text engine.
-- **Images:** `HOLLOW_CMD_IMAGE` is skipped on Android; no image decoding.
-- **Clipboard and folder picker:** exported but return 0 (placeholders).
+- **Text:** the built-in 5×7 bitmap fallback is ASCII only (other code points
+  draw as `?`); non-ASCII text needs a registered TTF/OTF font and is measured
+  and rendered through the shared stb_truetype engine. No bold/italic/underline
+  shaping beyond the shared font engine's weight matching.
+- **Images:** decoded through the shared stb_image cache (PNG/JPEG/GIF/BMP/WebP,
+  SVG/data URLs through the QuickJS host's cache).
+- **Clipboard, picker, keyboard and Back:** clipboard text and RGBA images are
+  implemented (images via `HollowClipboardProvider` and a FileProvider); file
+  dialogs and the folder picker use the asynchronous SAF picker through
+  `hollow_pick_file_async` / `hollow_poll_pick_result`; `TextInput`/`TextArea`
+  focus/blur toggle the soft keyboard via `hollow_set_soft_keyboard`; the Back
+  button is delivered as lifecycle event 6 (`onBackButton`/`useBackButton`,
+  routed through `hollow_set_back_handler`). Native plugin modules are Java
+  classes with static `String method(String)`/`String method()` invoked through
+  `HollowNative.callNative`. These are implemented in the C/JNI/Java sources
+  but not yet exercised on a device.
 - **Gradle wrapper:** build/android/gradlew`, `gradlew.bat` and
   `gradle/wrapper/gradle-wrapper.jar` are not committed yet — let Android
   Studio generate them on first sync, or copy them from another Gradle 8.7
@@ -224,19 +257,26 @@ Not verified here (no Android SDK/NDK/JDK in this workspace):
   `hollow_fill_shadow` for box-shadow rendering took it to 83, and
   `hollow_register_font` / `hollow_set_font_family` for custom fonts took it
   to 85. The multi-window/window-control, file-drop-enable and clipboard-image
-  additions took it to 114: Android tracks the single activity surface as one
-  virtual window (additional `hollow_create_window_ex` windows share it and
-  update metadata), maximize/minimize are no-ops, file drops are not delivered,
-  and clipboard images use an in-process RGBA fallback; lifecycle, drop and URL
-  queues live in shared `hollow_core.c`. Media is a no-op stub on
-  Android/QuickJS, while fullscreen is a no-op stub on Android and only the
-  in-window overlay is used there. Box shadows are
-  implemented on all three backends; Android draws them with a software falloff
-  and falls back to an untransformed shadow when the element has a transform.
-  The shared font engine (`Core/common/hollow_font.c`) and image decoding are
-  implemented on Android; the QuickJS host resolves bundled APK assets
-  (extracted to `files/hollow-assets`) and caches rasterized SVG/data-URL
-  images under `cache/hollow-images`.
+  additions took it to 114, and the section G additions took it to 124
+  (`hollow_pick_file_async`/`hollow_poll_pick_result`,
+  `hollow_get_system_theme`/`hollow_poll_appearance_event`,
+  `hollow_set_soft_keyboard`, `hollow_set_back_handler`, `hollow_list_monitors`,
+  `hollow_native_module_load`/`_call`/`_unload`): Android tracks the single
+  activity surface as one virtual window (additional `hollow_create_window_ex`
+  windows share it and update metadata), maximize/minimize are no-ops, file
+  drops are not delivered, and clipboard images use an in-process RGBA
+  fallback; lifecycle, drop, URL, async-picker and appearance queues live in
+  shared `hollow_core.c`. Media is a no-op stub on Android/QuickJS, while
+  fullscreen is a no-op stub on Android and only the in-window overlay is used
+  there. Box shadows are implemented on Windows, Linux, macOS and Android;
+  Android draws them with a software falloff and falls back to an untransformed
+  shadow when the element has a transform. The shared font engine
+  (`Core/common/hollow_font.c`) and image decoding are implemented on Android;
+  the QuickJS host resolves bundled APK assets (extracted to
+  `files/hollow-assets`) and caches rasterized SVG/data-URL images under
+  `cache/hollow-images`. The macOS backend (`Core/macos/macos.m`) defines the
+  63 platform and media exports and is compiled as a separate translation unit
+  with the shared core and CSS files.
 
 ## Troubleshooting first build
 

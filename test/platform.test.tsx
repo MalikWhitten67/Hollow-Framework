@@ -140,9 +140,9 @@ describe("native file dialogs", () => {
   });
 
   test("dialogs throw on unsupported platforms without touching the native library", async () => {
-    installHost("android");
-    await expect(openFileDialog()).rejects.toThrow("Windows and Linux only");
-    await expect(saveFileDialog()).rejects.toThrow("Windows and Linux only");
+    installHost("freebsd");
+    await expect(openFileDialog()).rejects.toThrow("Windows, Linux and macOS");
+    await expect(saveFileDialog()).rejects.toThrow("Windows, Linux and macOS");
     expect(calls).toEqual([]);
   });
 
@@ -178,7 +178,7 @@ describe("native folder picker", () => {
 
     calls = [];
     installHost("freebsd");
-    await expect(pickNativeFolder()).rejects.toThrow("Windows, Linux and Android");
+    await expect(pickNativeFolder()).rejects.toThrow("Windows, Linux, macOS and Android");
     expect(calls).toEqual([]);
   });
 });
@@ -210,22 +210,34 @@ describe("notifications and system tray", () => {
     ]);
   });
 
-  test("Linux notifications use the native backend while the tray stays unavailable", async () => {
+  test("Linux notifications and tray use the native backend", async () => {
     installHost("linux");
     results.notify = 1;
     expect(await showNotification("Build finished", "All tasks passed")).toBe(true);
     results.notify = 0;
     expect(await showNotification("Quiet")).toBe(false);
-    expect(await showTrayIcon({ tooltip: "Hollow" })).toBe(false);
+    results.trayShow = 1;
+    expect(await showTrayIcon({ tooltip: "Hollow" })).toBe(true);
     await hideTrayIcon();
     expect(calls).toEqual([
       { name: "hollow_notify", args: ["Build finished", "All tasks passed"] },
       { name: "hollow_notify", args: ["Quiet", ""] },
+      { name: "hollow_tray_show", args: ["Hollow", ""] },
+      { name: "hollow_tray_hide", args: [] },
     ]);
   });
 
-  test("notifications and tray degrade to false on unsupported platforms", async () => {
+  test("Android notifications use the native backend and the tray stays unavailable", async () => {
     installHost("android");
+    results.notify = 1;
+    expect(await showNotification("Hi", "There")).toBe(true);
+    expect(await showTrayIcon({ tooltip: "Hollow" })).toBe(false);
+    await hideTrayIcon();
+    expect(calls).toEqual([{ name: "hollow_notify", args: ["Hi", "There"] }]);
+  });
+
+  test("notifications and tray degrade to false on unsupported platforms", async () => {
+    installHost("freebsd");
     expect(await showNotification("Hi", "There")).toBe(false);
     expect(await showTrayIcon({ tooltip: "Hollow" })).toBe(false);
     await hideTrayIcon();

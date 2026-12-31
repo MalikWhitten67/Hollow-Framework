@@ -1,10 +1,12 @@
 /**
  * Platform integrations: native file dialogs, system notifications and the
- * system tray. Dialogs and notifications are implemented by the Windows and
- * Linux backends; the system tray is Windows-only. Unsupported backends return
+ * system tray. Dialogs and notifications are implemented by the Windows, Linux
+ * and macOS backends; the system tray is available on Windows, Linux and macOS.
+ * Android uses the asynchronous document picker (hollow_pick_file_async) and
+ * the shared queue in hollow_poll_pick_result(). Unsupported backends return
  * the unavailable result (0) so callers degrade gracefully.
  */
-import { getHollowHost, type HollowNative } from "./host";
+import { getHollowHost, getHollowHostOrNull, type HollowNative } from "./host";
 import { initNative } from "./native";
 
 /** One entry in a native file dialog's file-type dropdown. */
@@ -62,13 +64,69 @@ export function serializeFileDialogFilters(filters?: FileDialogFilter[]): string
 
 function requireDialogPlatform(): void {
   const host = getHollowHost();
-  if (host.platform !== "win32" && host.platform !== "linux") {
-    throw new Error("Native file dialogs are currently implemented for Windows and Linux only.");
+  if (host.platform !== "win32" && host.platform !== "linux" && host.platform !== "darwin") {
+    throw new Error("Native file dialogs are implemented for Windows, Linux and macOS (Android uses the async picker).");
   }
+}
+
+function waitForPickResult(native: HollowNative): Promise<string | null> {
+  return new Promise((resolve) => {
+    const host = getHollowHost();
+    const poll = () => {
+      let value: string | number = 0;
+      try {
+        value = native.hollow_poll_pick_result ? native.hollow_poll_pick_result() : 0;
+      } catch {
+        value = -1;
+      }
+      if (typeof value === "string") {
+        resolve(value);
+        return;
+      }
+      if (value === -1) {
+        resolve(null);
+        return;
+      }
+      host.setTimeout(poll, 30);
+    };
+    poll();
+  });
+}
+
+let pickQueue: Promise<unknown> = Promise.resolve();
+
+function pickAsyncNative(
+  mode: number,
+  title: string,
+  defaultName: string,
+  filters?: FileDialogFilter[],
+): Promise<string | null> {
+  const serialized = serializeFileDialogFilters(filters);
+  const run = async (): Promise<string | null> => {
+    const native = await initNative();
+    if (typeof native.hollow_pick_file_async !== "function") return null;
+    let requestId = 0;
+    try {
+      requestId = native.hollow_pick_file_async(mode, title, serialized, defaultName);
+    } catch {
+      requestId = 0;
+    }
+    if (!requestId) return null;
+    return await waitForPickResult(native);
+  };
+  // Native pickers are modal; serialize concurrent requests so each poll drains
+  // its own result instead of racing for a shared queue entry.
+  const next = pickQueue.then(run, run);
+  pickQueue = next.then(() => undefined, () => undefined);
+  return next;
 }
 
 /** Opens the system open-file dialog. Resolves the absolute path, or null if cancelled. */
 export async function openFileDialog(options: OpenFileDialogOptions = {}): Promise<string | null> {
+  const host = getHollowHost();
+  if (host.platform === "android") {
+    return pickAsyncNative(0, options.title ?? "", "", options.filters);
+  }
   requireDialogPlatform();
   const native = await initNative();
   return native.hollow_open_file_dialog(
@@ -79,6 +137,10 @@ export async function openFileDialog(options: OpenFileDialogOptions = {}): Promi
 
 /** Opens the system save-file dialog. Resolves the absolute path, or null if cancelled. */
 export async function saveFileDialog(options: SaveFileDialogOptions = {}): Promise<string | null> {
+  const host = getHollowHost();
+  if (host.platform === "android") {
+    return pickAsyncNative(1, options.title ?? "", options.defaultName ?? "", options.filters);
+  }
   requireDialogPlatform();
   const native = await initNative();
   return native.hollow_save_file_dialog(
@@ -86,6 +148,18 @@ export async function saveFileDialog(options: SaveFileDialogOptions = {}): Promi
     options.defaultName ?? "",
     serializeFileDialogFilters(options.filters),
   );
+}
+
+/** Opens the folder picker. Android returns a document-tree URI string. */
+export async function pickFolderDialog(options: { title?: string } = {}): Promise<string | null> {
+  const host = getHollowHost();
+  if (host.platform === "android") {
+    return pickAsyncNative(2, options.title ?? "", "");
+  }
+  requireDialogPlatform();
+  const native = await initNative();
+  if (typeof native.hollow_pick_folder !== "function") return null;
+  return native.hollow_pick_folder();
 }
 
 /**
@@ -96,7 +170,7 @@ export async function saveFileDialog(options: SaveFileDialogOptions = {}): Promi
  */
 export async function showNotification(title: string, body = ""): Promise<boolean> {
   const host = getHollowHost();
-  if (host.platform !== "win32" && host.platform !== "linux") return false;
+  if (host.platform !== "win32" && host.platform !== "linux" && host.platform !== "darwin" && host.platform !== "android") return false;
   const native = await initNative();
   if (typeof native.hollow_notify !== "function") return false;
   return native.hollow_notify(title, body) !== 0;
@@ -129,7 +203,7 @@ const trayListeners = new Set<TrayEventListener>();
  */
 export async function showTrayIcon(options: TrayIconOptions = {}): Promise<boolean> {
   const host = getHollowHost();
-  if (host.platform !== "win32") return false;
+  if (host.platform !== "win32" && host.platform !== "linux" && host.platform !== "darwin") return false;
   const native = await initNative();
   if (typeof native.hollow_tray_show !== "function") return false;
   return native.hollow_tray_show(options.tooltip ?? "", options.icon ?? "") !== 0;
@@ -138,7 +212,7 @@ export async function showTrayIcon(options: TrayIconOptions = {}): Promise<boole
 /** Removes the system tray icon. Resolves even when no icon is visible. */
 export async function hideTrayIcon(): Promise<void> {
   const host = getHollowHost();
-  if (host.platform !== "win32") return;
+  if (host.platform !== "win32" && host.platform !== "linux" && host.platform !== "darwin") return;
   const native = await initNative();
   native.hollow_tray_hide?.();
 }
@@ -171,4 +245,21 @@ export function pollTrayEvents(native: HollowNative): void {
       }
     }
   }
+}
+
+/**
+ * Shows or hides the on-screen keyboard (Android IME). Resolves true when the
+ * backend supports it; a no-op returning false on desktop backends.
+ */
+export async function setSoftKeyboard(visible: boolean): Promise<boolean> {
+  const host = getHollowHostOrNull();
+  if (!host || host.platform !== "android") return false;
+  const native = await initNative();
+  if (typeof native.hollow_set_soft_keyboard !== "function") return false;
+  return native.hollow_set_soft_keyboard(visible ? 1 : 0) !== 0;
+}
+
+/** Fire-and-forget soft keyboard sync used by text inputs on focus/blur. */
+export function syncSoftKeyboard(visible: boolean): void {
+  void setSoftKeyboard(visible).catch(() => {});
 }

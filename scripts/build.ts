@@ -4,6 +4,7 @@
  *   bun run build            single-file executable in dist/
  *                              Windows -> dist/<Name>.exe  (embeds Core/build/hollow.dll)
  *                              Linux   -> dist/<Name>      (embeds Core/build/libhollow-linux-<arch>.so)
+ *                              macOS   -> dist/<Name>      (embeds Core/build/libhollow-darwin-<arch>.dylib)
  *   bun run build:android    generates build/android/ from Core/android/template/, bundles
  *                            the app for QuickJS, and builds an APK if Gradle is available
  *
@@ -19,10 +20,12 @@
  * (src/app.tsx, src/App.tsx, app/app.tsx, app.tsx, demo/app.tsx, ...).
  *
  * Options:
- *   --platform=win32|linux|android   Build for another platform (win32/linux are
- *                                    cross-compiled with the CC compiler)
+ *   --platform=win32|linux|darwin|android  Build for another platform (win32/linux/darwin
+ *                                    are cross-compiled with the CC compiler)
  *   --entry=<path>                   Override the detected app entry
  *   --name=<name>                    Override the detected executable/app name
+ *   --release                        (Android) run assembleRelease; signed when keystore.properties
+ *                                    or HOLLOW_KEYSTORE* environment variables are configured
  *   --no-gradle                      (Android) generate the project and bundle only
  *   --console                        (Windows) keep the console window for debugging;
  *                                    production builds default to no console window
@@ -285,7 +288,7 @@ function detectProject(): Project {
 // Native backend (Windows DLL / Linux shared library)
 // ---------------------------------------------------------------------------
 
-type DesktopTarget = "win32" | "linux";
+type DesktopTarget = "win32" | "linux" | "darwin";
 
 function findCompiler(paths: string[], names: string[]): string | null {
   const cc = process.env.CC?.trim();
@@ -504,6 +507,7 @@ function linuxBuildFlags(): LinuxBuildFlags {
     cflags.code === 0 && libs.code === 0
       ? { cflags: split(cflags.out), libs: split(libs.out), gtk: false, gst: false }
       : { cflags: [], libs: ["-lX11", "-lcairo"], gtk: false, gst: false };
+  flags.libs = [...flags.libs, "-ldl"];
 
   const gtkCflags = run(["pkg-config", "--cflags", "gtk+-3.0"], { capture: true });
   const gtkLibs = run(["pkg-config", "--libs", "gtk+-3.0"], { capture: true });
@@ -524,7 +528,9 @@ function linuxBuildFlags(): LinuxBuildFlags {
 }
 
 function nativeLibName(target: DesktopTarget, arch: string): string {
-  return target === "win32" ? "hollow.dll" : `libhollow-linux-${linuxArchName(arch)}.so`;
+  if (target === "win32") return "hollow.dll";
+  if (target === "darwin") return `libhollow-darwin-${arch === "arm64" ? "arm64" : "x64"}.dylib`;
+  return `libhollow-linux-${linuxArchName(arch)}.so`;
 }
 
 /** Compiles the backend for `target` into Core/build/ and returns the file name. */
@@ -580,6 +586,43 @@ function buildNativeLibrary(target: DesktopTarget, arch: string): string {
       "-lmfreadwrite",
       "-lmfuuid",
       "-lwinmm",
+      "-lm",
+    ];
+  } else if (target === "darwin") {
+    const cc = findCompiler([], ["clang", "cc"]);
+    if (!cc) {
+      fail([
+        "Hollow: no Objective-C compiler found for macOS.",
+        "  Install the Xcode command line tools: xcode-select --install",
+        "  Then run: bun run build",
+      ]);
+    }
+
+    output = join(outDir, nativeLibName("darwin", arch));
+    compile = [
+      cc,
+      "-dynamiclib",
+      "-fno-objc-arc",
+      "-O2",
+      "-std=gnu11",
+      "-Wall",
+      "-Wextra",
+      "-Wno-unused-parameter",
+      "-Wno-unused-function",
+      "-Wno-sign-compare",
+      "-Wno-deprecated-declarations",
+      join(frameworkRoot, "Core", "common", "hollow_core.c"),
+      join(frameworkRoot, "Core", "common", "hollow_css.c"),
+      join(frameworkRoot, "Core", "macos", "macos.m"),
+      "-o",
+      output,
+      "-framework",
+      "Cocoa",
+      "-framework",
+      "CoreGraphics",
+      "-framework",
+      "Foundation",
+      "-ldl",
       "-lm",
     ];
   } else {
@@ -638,11 +681,16 @@ function buildNativeLibrary(target: DesktopTarget, arch: string): string {
             "  Missing X11/Xlib.h, cairo/cairo.h, gtk/gtk.h or gst/gst.h means the dev packages are not installed:",
             "    sudo apt install build-essential libx11-dev libcairo2-dev libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev pkg-config",
           ]
-        : [
-            "Hollow: Windows build failed (see the compiler output above).",
-            "  Make sure MinGW-w64 gcc is installed and try again, or set CC to your gcc.exe.",
-            "  When cross-compiling from Linux: CC=x86_64-w64-mingw32-gcc bun run build --platform=win32",
-          ],
+        : target === "darwin"
+          ? [
+              "Hollow: macOS build failed (see the compiler output above).",
+              "  Make sure the Xcode command line tools are installed (xcode-select --install) and try again.",
+            ]
+          : [
+              "Hollow: Windows build failed (see the compiler output above).",
+              "  Make sure MinGW-w64 gcc is installed and try again, or set CC to your gcc.exe.",
+              "  When cross-compiling from Linux: CC=x86_64-w64-mingw32-gcc bun run build --platform=win32",
+            ],
     );
   }
   return basename(output);
@@ -800,7 +848,8 @@ function buildDesktop(target: DesktopTarget, project: Project): void {
     throw error;
   }
 
-  const bunTarget = `bun-${target === "win32" ? "windows" : "linux"}-${arch === "arm64" ? "arm64" : "x64"}`;
+  const bunPlat = target === "win32" ? "windows" : target === "darwin" ? "darwin" : "linux";
+  const bunTarget = `bun-${bunPlat}-${arch === "arm64" ? "arm64" : "x64"}`;
   // A Windows GUI app should not open a console window in production. `--console`
   // keeps it (useful while debugging: console.log/console.error stay visible).
   const hideConsole = target === "win32" && !args.includes("--console");
@@ -1109,8 +1158,13 @@ async function buildAndroid(project: Project): Promise<void> {
   console.log(`  bundle:  ${relToRoot(outfile)} (${(statSync(outfile).size / 1024).toFixed(1)} KB, QuickJS IIFE)`);
 
   // 3. Build the APK when Gradle is available; otherwise explain how to finish.
+  // --release runs assembleRelease (signed when keystore.properties or the
+  // HOLLOW_KEYSTORE* environment variables are configured).
+  const release = args.includes("--release");
+  const variant = release ? "release" : "debug";
+  const variantCap = release ? "Release" : "Debug";
   const distDir = join(root, "dist");
-  const apkPath = join(distDir, `${project.name}-debug.apk`);
+  const apkPath = join(distDir, `${project.name}-${variant}.apk`);
   const useGradle = !args.includes("--no-gradle");
   const gradle = useGradle ? findGradle(androidDir) : null;
 
@@ -1126,27 +1180,38 @@ async function buildAndroid(project: Project): Promise<void> {
     console.log("  1. Open the generated project in Android Studio and press Run:");
     console.log("       build/android");
     console.log("  2. Or install Gradle 8.7+ and run, inside build/android:");
-    console.log("       gradle assembleDebug");
-    console.log("     The APK then lands in build/android/app/build/outputs/apk/debug/app-debug.apk");
-    console.log("     (re-run `bun run build:android` with gradle on PATH to copy it to dist/).");
+    console.log(`       gradle assemble${variantCap}`);
+    console.log(`     The APK then lands in build/android/app/build/outputs/apk/${variant}/app-${variant}.apk`);
+    console.log(`     (re-run \`bun run build:android${release ? " --release" : ""}\` with gradle on PATH to copy it to dist/).`);
     return;
   }
 
-  console.log(`\nRunning Gradle assembleDebug with ${gradle}`);
+  if (release) {
+    const hasKeystore = Boolean(process.env.HOLLOW_KEYSTORE) || existsSync(join(androidDir, "keystore.properties"));
+    if (!hasKeystore) {
+      console.log("  signing: release build without a keystore (unsigned APK).");
+      console.log("           Set HOLLOW_KEYSTORE / HOLLOW_KEYSTORE_PASSWORD / HOLLOW_KEY_ALIAS / HOLLOW_KEY_PASSWORD");
+      console.log("           or create build/android/keystore.properties to sign it.");
+    } else {
+      console.log("  signing: release keystore configured.");
+    }
+  }
+
+  console.log(`\nRunning Gradle assemble${variantCap} with ${gradle}`);
   console.log("(the first run downloads Gradle/AGP and compiles QuickJS + the NDK backend, so it can take a few minutes)");
-  const res = Bun.spawnSync([gradle, "assembleDebug", "--console=plain"], {
+  const res = Bun.spawnSync([gradle, `assemble${variantCap}`, "--console=plain"], {
     cwd: androidDir,
     stdout: "inherit",
     stderr: "inherit",
   });
   if (res.exitCode !== 0) {
     fail([
-      "Hollow: Gradle assembleDebug failed (see the Gradle output above).",
+      `Hollow: Gradle assemble${variantCap} failed (see the Gradle output above).`,
       "  Common causes: no Android SDK/NDK installed, ANDROID_HOME not set, or JDK 17 not on JAVA_HOME.",
     ]);
   }
 
-  const builtApk = join(androidDir, "app", "build", "outputs", "apk", "debug", "app-debug.apk");
+  const builtApk = join(androidDir, "app", "build", "outputs", "apk", variant, `app-${variant}.apk`);
   if (!existsSync(builtApk)) {
     fail([`Hollow: Gradle finished but ${relToRoot(builtApk)} was not produced.`]);
   }
@@ -1164,7 +1229,7 @@ async function buildAndroid(project: Project): Promise<void> {
 const platformArg = argValue("platform") ?? "current";
 
 if (args.includes("--help") || args.includes("-h")) {
-  console.log("Usage: hollow build            (or: bun run build) [--platform=win32|linux|android] [--entry=<path>] [--name=<name>] [--aot] [--trim] [--console] [--no-gradle] [--app-root=<dir>]");
+  console.log("Usage: hollow build            (or: bun run build) [--platform=win32|linux|darwin|android] [--entry=<path>] [--name=<name>] [--aot] [--trim] [--console] [--no-gradle] [--app-root=<dir>]");
   console.log("  bun run build          -> dist/<Name>[.exe] for this OS (Windows: no console window; --console keeps it)");
   console.log("  bun run build --aot    -> same, compiled to machine code at build time (native OS only; ~half the size, no JIT)");
   console.log("  bun run build --trim   -> drop Bun/Node APIs the app never calls (smaller still with --aot)");
@@ -1175,6 +1240,7 @@ if (args.includes("--help") || args.includes("-h")) {
   console.log("    or override per build: --windows-icon=<file.ico> --windows-title=<text> --windows-version=<a.b.c.d>");
   console.log("                           --windows-description=<text> --windows-publisher=<text> --windows-copyright=<text>");
   console.log("  bun run build:android  -> build/android/ project + dist/<Name>-debug.apk (when Gradle is available)");
+  console.log("  bun run build:android --release -> assembleRelease; dist/<Name>-release.apk (signed when a keystore is configured)");
   process.exit(0);
 }
 
@@ -1182,18 +1248,18 @@ const project = detectProject();
 
 if (platformArg === "android") {
   await buildAndroid(project);
-} else if (platformArg === "win32" || platformArg === "linux") {
+} else if (platformArg === "win32" || platformArg === "linux" || platformArg === "darwin") {
   console.log(`Hollow project: ${project.name} ("${project.appName}") — entry ${relToRoot(project.entry)}`);
   buildDesktop(platformArg, project);
 } else if (platformArg === "current" || platformArg === "") {
-  if (process.platform !== "win32" && process.platform !== "linux") {
+  if (process.platform !== "win32" && process.platform !== "linux" && process.platform !== "darwin") {
     fail([
       `Hollow: ${process.platform} has no desktop backend yet.`,
-      "  Supported: Windows and Linux (`bun run build`) and Android (`bun run build:android`).",
+      "  Supported: Windows, Linux and macOS (`bun run build`) and Android (`bun run build:android`).",
     ]);
   }
   console.log(`Hollow project: ${project.name} ("${project.appName}") — entry ${relToRoot(project.entry)}`);
-  buildDesktop(process.platform, project);
+  buildDesktop(process.platform as DesktopTarget, project);
 } else {
-  fail([`Hollow: unknown --platform=${platformArg}. Use win32, linux or android.`]);
+  fail([`Hollow: unknown --platform=${platformArg}. Use win32, linux, darwin or android.`]);
 }

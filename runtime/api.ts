@@ -4,11 +4,14 @@ export { pickNativeFolder } from "./native";
 export {
   openFileDialog,
   saveFileDialog,
+  pickFolderDialog,
   serializeFileDialogFilters,
   showNotification,
   showTrayIcon,
   hideTrayIcon,
   onTrayEvent,
+  setSoftKeyboard,
+  syncSoftKeyboard,
 } from "./platform";
 export type {
   FileDialogFilter,
@@ -417,6 +420,9 @@ export {
   LIFECYCLE_BACKGROUND,
   LIFECYCLE_FOREGROUND,
   LIFECYCLE_QUIT,
+  LIFECYCLE_BACK,
+  onBackButton,
+  useBackButton,
 } from "./lifecycle";
 export type {
   AppLifecycleEvent,
@@ -458,3 +464,51 @@ export {
   resetFileDropState,
 } from "./dnd";
 export type { FileDropEvent, FileDropListener, ClipboardImage } from "./dnd";
+
+// OS appearance (light/dark) queries and live change events
+export {
+  parseThemeCode,
+  getColorScheme,
+  dispatchColorSchemeChange,
+  getSystemTheme,
+  refreshColorScheme,
+  onColorSchemeChange,
+  pollAppearanceEvents,
+  useColorScheme,
+  resetAppearanceState,
+} from "./appearance";
+export type { ColorScheme } from "./appearance";
+
+// Displays and monitors
+export {
+  parseMonitorList,
+  listMonitors,
+  getPrimaryMonitor,
+  getDisplayScale,
+  getDisplays,
+} from "./display";
+export type { MonitorInfo, DisplayInfo } from "./display";
+
+// Filesystem (Bun + QuickJS hosts)
+export {
+  getPaths,
+  exists,
+  stat,
+  readFile,
+  writeFile,
+  readTextFile,
+  writeTextFile,
+  readDir,
+  mkdir,
+  remove,
+  rename,
+} from "./fs";
+export type { DirEntry, FileStat, FsPaths } from "./fs";
+
+// Networking (Bun fetch / Android HttpURLConnection)
+export { fetch, fetchJson, HttpResponse } from "./fetch";
+export type { FetchOptions } from "./fetch";
+
+// Native modules / plugins
+export { loadNativeModule } from "./native-modules";
+export type { NativeModule, NativeModuleOptions } from "./native-modules";

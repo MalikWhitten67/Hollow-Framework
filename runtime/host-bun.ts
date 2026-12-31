@@ -10,9 +10,19 @@
  *   - data:image/...;base64  decoded into the cache
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { setHollowHost, type HollowStorageBackend } from "./host";
 import { getConfiguredStorageAppName } from "./storage";
 import { createBunMediaPlayer } from "./media-bun";
@@ -523,6 +533,160 @@ function parseEnvScale(value: string | undefined): number | undefined {
   return Number.isFinite(parsed) ? Math.max(0, Math.min(10, parsed)) : undefined;
 }
 
+/** Cache folder for the public fs API (separate from the storage folder). */
+function resolveBunCacheRoot(appName: string): string {
+  const override = process.env.HOLLOW_CACHE_DIR?.trim();
+  if (override) return resolve(override);
+  const folder = sanitizeStorageSegment(appName, FALLBACK_STORAGE_APP);
+  if (process.platform === "win32") {
+    const base = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+    return join(base, "Hollow", folder, "cache");
+  }
+  if (process.platform === "darwin") {
+    return join(homedir(), "Library", "Caches", "Hollow", folder);
+  }
+  const base = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+  return join(base, "hollow", folder);
+}
+
+/** Bun filesystem backing for runtime/fs.ts. Paths are absolute or relative to dataDir. */
+export function createBunFsHost(options: { dataDir?: string; cacheDir?: string; assetsDir?: string } = {}) {
+  let dirs: { dataDir: string; cacheDir: string; tempDir: string; assetsDir?: string } | undefined;
+  const getDirs = () => {
+    if (!dirs) {
+      const appName = resolveBunStorageAppName();
+      dirs = {
+        dataDir: options.dataDir ? resolve(options.dataDir) : resolveBunStorageRoot(appName),
+        cacheDir: options.cacheDir ? resolve(options.cacheDir) : resolveBunCacheRoot(appName),
+        tempDir: tmpdir(),
+        assetsDir: options.assetsDir ? resolve(options.assetsDir) : undefined,
+      };
+    }
+    return dirs;
+  };
+  const resolvePath = (path: string): string => {
+    const dirsNow = getDirs();
+    const resolved = isAbsolute(path) ? path : resolve(dirsNow.dataDir, path);
+    return resolved;
+  };
+  return {
+    paths: () => ({ ...getDirs() }),
+    readFileBase64(path: string, maxBytes = 64 * 1024 * 1024): string | null {
+      try {
+        const resolved = resolvePath(path);
+        const info = statSync(resolved);
+        if (!info.isFile()) return null;
+        const limit = maxBytes > 0 ? Math.min(maxBytes, 128 * 1024 * 1024) : 64 * 1024 * 1024;
+        const size = Math.min(info.size, limit);
+        const bytes = readFileSync(resolved);
+        return Buffer.from(bytes.subarray(0, size)).toString("base64");
+      } catch {
+        return null;
+      }
+    },
+    writeFileBase64(path: string, base64: string): boolean {
+      try {
+        const resolved = resolvePath(path);
+        mkdirSync(dirname(resolved), { recursive: true });
+        writeFileSync(resolved, Buffer.from(base64, "base64"));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    stat(path: string) {
+      try {
+        const resolved = resolvePath(path);
+        const info = statSync(resolved);
+        return {
+          path: resolved,
+          isFile: info.isFile(),
+          isDirectory: info.isDirectory(),
+          size: info.size,
+          mtimeMs: info.mtimeMs,
+        };
+      } catch {
+        return null;
+      }
+    },
+    readDir(path: string) {
+      try {
+        const resolved = resolvePath(path);
+        const entries = [];
+        for (const entry of readdirSync(resolved, { withFileTypes: true })) {
+          const child = join(resolved, entry.name);
+          let size = 0;
+          try { size = statSync(child).size; } catch { /* broken link */ }
+          entries.push({
+            name: entry.name,
+            path: child,
+            isFile: entry.isFile(),
+            isDirectory: entry.isDirectory(),
+            size,
+          });
+        }
+        entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        return entries;
+      } catch {
+        return null;
+      }
+    },
+    mkdir(path: string): boolean {
+      try {
+        mkdirSync(resolvePath(path), { recursive: true });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    remove(path: string, recursive: boolean): boolean {
+      try {
+        rmSync(resolvePath(path), { recursive, force: false });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    rename(from: string, to: string): boolean {
+      try {
+        const source = resolvePath(from);
+        const target = resolvePath(to);
+        mkdirSync(dirname(target), { recursive: true });
+        renameSync(source, target);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+/** Bun networking backing for runtime/fetch.ts using the global fetch implementation. */
+export async function bunFetch(request: {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body?: string;
+}) {
+  try {
+    const init: RequestInit = { method: request.method, headers: request.headers };
+    if (request.body !== undefined && request.method !== "GET" && request.method !== "HEAD") init.body = request.body;
+    const response = await fetch(request.url, init);
+    const headers: Record<string, string> = {};
+    response.headers.forEach((value, key) => { headers[key] = value; });
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return { status: response.status, headers, body: bytes, url: response.url || request.url };
+  } catch (error) {
+    return {
+      status: 0,
+      headers: {},
+      body: new Uint8Array(),
+      url: request.url,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 setHollowHost({
   name: "bun",
   platform: process.platform,
@@ -541,6 +705,8 @@ setHollowHost({
   createMediaPlayer:
     process.platform === "win32" || process.platform === "linux" ? createNativeMediaPlayer : createBunMediaPlayer,
   storage: createBunStorageBackend(),
+  fs: createBunFsHost(),
+  fetch: bunFetch,
   reducedMotion: parseEnvBool(process.env.HOLLOW_REDUCED_MOTION),
   animationScale: parseEnvScale(process.env.HOLLOW_ANIMATION_SCALE),
   launchUrls: findLaunchUrls(process.argv.slice(1)),

@@ -6,7 +6,14 @@
  * fonts, ...) into the app's files directory and passes those directories in,
  * so image sources resolve to real files the native backend can decode.
  */
-import { setHollowHost, type HollowNative } from "./host";
+import {
+  setHollowHost,
+  type DirEntry,
+  type FileStat,
+  type FsPaths,
+  type HollowHttpResponse,
+  type HollowNative,
+} from "./host";
 import { parseMediaFrameId } from "./media-frame";
 import { inspectImageInfo, decodeUtf8, type ImageInfo } from "./image-info";
 import {
@@ -38,6 +45,26 @@ interface QuickJsBridge {
   deleteFile?(path: string): void;
   /** Removes every file in the app image cache directory. */
   clearCacheFiles?(): void;
+  /** App data/cache/temp/asset directories for the public fs API. */
+  fsPaths?(): FsPaths;
+  /** Reads a file as base64 (at most maxBytes); null when unreadable. */
+  fsReadBase64?(path: string, maxBytes?: number): string | null;
+  /** Writes base64 bytes to path (creating parent folders); 1/true on success. */
+  fsWriteBase64?(path: string, base64: string): number | boolean;
+  /** Stats a path; null when missing. */
+  fsStat?(path: string): FileStat | null;
+  /** Lists a directory; null when unreadable. */
+  fsList?(path: string): DirEntry[] | null;
+  /** Creates a directory and parents; 1/true on success. */
+  fsMkdir?(path: string): number | boolean;
+  /** Removes a file or directory; 1/true on success. */
+  fsRemove?(path: string, recursive: number | boolean): number | boolean;
+  /** Renames/moves a path; 1/true on success. */
+  fsRename?(from: string, to: string): number | boolean;
+  /** Performs an HTTP request; returns a JSON response or null. */
+  httpRequest?(method: string, url: string, headersJson: string, body: string): string | null;
+  /** Calls a native/Java module method; returns a JSON string or null. */
+  callNative?(module: string, method: string, argsJson: string): string | null;
 }
 
 /** Diagnostic log on the embedded host if it exposes one. */
@@ -163,6 +190,117 @@ export function clearImageCache(): void {
   infoCache.clear();
 }
 
+function truthy(value: number | boolean | undefined): boolean {
+  return value === true || (typeof value === "number" && value !== 0);
+}
+
+/** QuickJS filesystem adapter: forwards to the C bridge (POSIX calls in hollow_quickjs.c). */
+const quickJsFs = {
+  paths(): FsPaths {
+    try {
+      if (typeof bridge.fsPaths === "function") return bridge.fsPaths();
+    } catch { /* fall through */ }
+    return { dataDir: ".", cacheDir: ".", tempDir: "." };
+  },
+  readFileBase64(path: string, maxBytes?: number): string | null {
+    try {
+      return typeof bridge.fsReadBase64 === "function" ? (bridge.fsReadBase64(path, maxBytes) ?? null) : null;
+    } catch {
+      return null;
+    }
+  },
+  writeFileBase64(path: string, base64: string): boolean {
+    try {
+      if (typeof bridge.fsWriteBase64 !== "function") return false;
+      return truthy(bridge.fsWriteBase64(path, base64));
+    } catch {
+      return false;
+    }
+  },
+  stat(path: string): FileStat | null {
+    try {
+      return typeof bridge.fsStat === "function" ? (bridge.fsStat(path) ?? null) : null;
+    } catch {
+      return null;
+    }
+  },
+  readDir(path: string): DirEntry[] | null {
+    try {
+      const entries = typeof bridge.fsList === "function" ? bridge.fsList(path) : null;
+      return Array.isArray(entries) ? entries : null;
+    } catch {
+      return null;
+    }
+  },
+  mkdir(path: string): boolean {
+    try {
+      if (typeof bridge.fsMkdir !== "function") return false;
+      return truthy(bridge.fsMkdir(path));
+    } catch {
+      return false;
+    }
+  },
+  remove(path: string, recursive: boolean): boolean {
+    try {
+      if (typeof bridge.fsRemove !== "function") return false;
+      return truthy(bridge.fsRemove(path, recursive ? 1 : 0));
+    } catch {
+      return false;
+    }
+  },
+  rename(from: string, to: string): boolean {
+    try {
+      if (typeof bridge.fsRename !== "function") return false;
+      return truthy(bridge.fsRename(from, to));
+    } catch {
+      return false;
+    }
+  },
+};
+
+/** QuickJS networking adapter: __hollowHost.httpRequest returns JSON with bodyBase64. */
+const quickJsFetch = (request: {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body?: string;
+}): HollowHttpResponse => {
+  const failure = (error: string): HollowHttpResponse => ({
+    status: 0,
+    headers: {},
+    body: new Uint8Array(),
+    url: request.url,
+    error,
+  });
+  if (typeof bridge.httpRequest !== "function") return failure("networking is unavailable on this host");
+  let raw: string | null = null;
+  try {
+    raw = bridge.httpRequest(request.method, request.url, JSON.stringify(request.headers ?? {}), request.body ?? "");
+  } catch (error) {
+    return failure(error instanceof Error ? error.message : String(error));
+  }
+  if (raw === null || raw === undefined) return failure("request failed");
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return failure("invalid response");
+  }
+  const status = typeof parsed.status === "number" ? parsed.status : 0;
+  const headers: Record<string, string> = {};
+  if (parsed.headers && typeof parsed.headers === "object") {
+    const source = parsed.headers as Record<string, unknown>;
+    for (const key of Object.keys(source)) {
+      if (typeof source[key] === "string") headers[key] = source[key] as string;
+    }
+  }
+  const bytes = typeof parsed.bodyBase64 === "string" ? decodeBase64(parsed.bodyBase64) : null;
+  const body = bytes ?? new Uint8Array();
+  const url = typeof parsed.url === "string" && parsed.url ? parsed.url : request.url;
+  const error = typeof parsed.error === "string" && parsed.error ? parsed.error : undefined;
+  return { status, headers, body, url, error };
+};
+
 setHollowHost({
   name: "quickjs",
   platform: bridge.platform,
@@ -183,4 +321,6 @@ setHollowHost({
   getImageInfo,
   invalidateImage,
   clearImageCache,
+  fs: quickJsFs,
+  fetch: quickJsFetch,
 });

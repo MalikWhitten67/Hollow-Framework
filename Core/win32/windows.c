@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdarg.h>
 
 #include "../hollow.h"
 #include "../common/hollow_core.c"
@@ -2000,6 +2001,16 @@ static LRESULT CALLBACK window_proc(
         break;
     }
 
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+    {
+        if (msg == WM_THEMECHANGED || (lp && lstrcmpiW((LPCWSTR)lp, L"ImmersiveColorSet") == 0)) {
+            int theme = hollow_get_system_theme();
+            if (theme == 1 || theme == 2) hollow_platform_push_appearance(theme);
+        }
+        break;
+    }
+
     case WM_GETMINMAXINFO:
     {
         int idx = find_window_index(hwnd);
@@ -3425,3 +3436,219 @@ HOLLOW_EXPORT int hollow_get_refresh_rate(void)
     return 60;
 }
 
+
+/* ---------------------------------------------------------
+   Async picker results, OS appearance, monitors and native modules
+--------------------------------------------------------- */
+
+static int win_pick_request_id = 0;
+
+HOLLOW_EXPORT int hollow_pick_file_async(int mode, const char *title, const char *filters, const char *default_name)
+{
+    if (mode < 0 || mode > 2) return 0;
+    char *buffer = (char *)calloc(1, 32768);
+    if (!buffer) return 0;
+    int ok = 0;
+    if (mode == 1)
+        ok = show_file_dialog(1, 0, buffer, 32768, title, default_name, filters);
+    else if (mode == 2)
+        ok = show_file_dialog(0, 1, buffer, 32768, title, NULL, NULL);
+    else
+        ok = show_file_dialog(0, 0, buffer, 32768, title, NULL, filters);
+    win_pick_request_id++;
+    if (win_pick_request_id <= 0) win_pick_request_id = 1;
+    hollow_platform_push_pick_result(ok, buffer);
+    free(buffer);
+    return win_pick_request_id;
+}
+
+HOLLOW_EXPORT int hollow_get_system_theme(void)
+{
+    DWORD value = 1;
+    DWORD size = sizeof(value);
+    DWORD type = 0;
+    HKEY key = NULL;
+    LONG rc = RegOpenKeyExW(HKEY_CURRENT_USER,
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        0, KEY_READ, &key);
+    if (rc != ERROR_SUCCESS || !key) return 0;
+    rc = RegQueryValueExW(key, L"AppsUseLightTheme", NULL, &type, (LPBYTE)&value, &size);
+    RegCloseKey(key);
+    if (rc != ERROR_SUCCESS || type != REG_DWORD) return 0;
+    return value == 0 ? 2 : 1;
+}
+
+HOLLOW_EXPORT int hollow_set_soft_keyboard(int visible) { (void)visible; return 0; }
+HOLLOW_EXPORT int hollow_set_back_handler(int enabled) { (void)enabled; return 0; }
+
+typedef struct WinJsonBuf {
+    char *data;
+    size_t len;
+    size_t cap;
+} WinJsonBuf;
+
+static void win_json_reserve(WinJsonBuf *b, size_t extra)
+{
+    if (b->len + extra + 1 <= b->cap) return;
+    size_t next = b->cap ? b->cap * 2 : 256;
+    while (next < b->len + extra + 1) next *= 2;
+    char *grown = (char *)realloc(b->data, next);
+    if (!grown) return;
+    b->data = grown;
+    b->cap = next;
+}
+
+static void win_json_append(WinJsonBuf *b, const char *text)
+{
+    if (!text) return;
+    size_t n = strlen(text);
+    win_json_reserve(b, n);
+    if (b->len + n + 1 > b->cap) return;
+    memcpy(b->data + b->len, text, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+}
+
+static void win_json_appendf(WinJsonBuf *b, const char *fmt, ...)
+{
+    char temp[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(temp, sizeof(temp), fmt, ap);
+    va_end(ap);
+    if (n > 0) win_json_append(b, temp);
+}
+
+static void win_json_append_escaped(WinJsonBuf *b, const char *text)
+{
+    win_json_append(b, "\"");
+    for (const unsigned char *p = (const unsigned char *)(text ? text : ""); *p; p++) {
+        if (*p == '"' || *p == '\\') { char pair[3] = { '\\', (char)*p, 0 }; win_json_append(b, pair); }
+        else if (*p == '\n') win_json_append(b, "\\n");
+        else if (*p == '\r') win_json_append(b, "\\r");
+        else if (*p == '\t') win_json_append(b, "\\t");
+        else if (*p < 0x20) win_json_appendf(b, "\\u%04x", *p);
+        else { char ch[2] = { (char)*p, 0 }; win_json_append(b, ch); }
+    }
+    win_json_append(b, "\"");
+}
+
+static BOOL CALLBACK win_monitor_enum(HMONITOR monitor, HDC hdc, LPRECT rect, LPARAM user)
+{
+    (void)hdc; (void)rect;
+    WinJsonBuf *b = (WinJsonBuf *)user;
+    MONITORINFOEXW mi;
+    ZeroMemory(&mi, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(monitor, (LPMONITORINFO)&mi)) return TRUE;
+
+    typedef HRESULT (WINAPI *GetDpiForMonitorFn)(HMONITOR, int, UINT *, UINT *);
+    static GetDpiForMonitorFn get_dpi = NULL;
+    static int tried_dpi = 0;
+    if (!tried_dpi) {
+        tried_dpi = 1;
+        HMODULE shcore = LoadLibraryW(L"shcore.dll");
+        if (shcore) get_dpi = (GetDpiForMonitorFn)(void *)GetProcAddress(shcore, "GetDpiForMonitor");
+    }
+    UINT dpi_x = 96, dpi_y = 96;
+    if (!get_dpi || FAILED(get_dpi(monitor, 0, &dpi_x, &dpi_y)) || dpi_x == 0) dpi_x = 96;
+    double scale = (double)dpi_x / 96.0;
+    if (scale < 0.5 || scale > 8.0) scale = 1.0;
+
+    int x = (int)((double)mi.rcMonitor.left / scale);
+    int y = (int)((double)mi.rcMonitor.top / scale);
+    int w = (int)((double)(mi.rcMonitor.right - mi.rcMonitor.left) / scale + 0.5);
+    int h = (int)((double)(mi.rcMonitor.bottom - mi.rcMonitor.top) / scale + 0.5);
+    int wx = (int)((double)mi.rcWork.left / scale);
+    int wy = (int)((double)mi.rcWork.top / scale);
+    int ww = (int)((double)(mi.rcWork.right - mi.rcWork.left) / scale + 0.5);
+    int wh = (int)((double)(mi.rcWork.bottom - mi.rcWork.top) / scale + 0.5);
+
+    char name[256];
+    int name_len = WideCharToMultiByte(CP_UTF8, 0, mi.szDevice, -1, name, sizeof(name), NULL, NULL);
+    if (name_len <= 0) name[0] = '\0';
+
+    if (b->len > 2) win_json_append(b, ",");
+    win_json_append(b, "{\"name\":");
+    win_json_append_escaped(b, name);
+    win_json_appendf(b, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"workX\":%d,\"workY\":%d,\"workWidth\":%d,\"workHeight\":%d,\"scale\":%.3f,\"primary\":%s}",
+        x, y, w, h, wx, wy, ww, wh, scale,
+        (mi.dwFlags & MONITORINFOF_PRIMARY) ? "true" : "false");
+    return TRUE;
+}
+
+static int win_copy_buffer(const char *text, char *buffer, int capacity)
+{
+    int required = (int)strlen(text ? text : "") + 1;
+    if (buffer && capacity >= required && capacity > 0) memcpy(buffer, text, (size_t)required);
+    else if (buffer && capacity > 0) buffer[0] = '\0';
+    return required;
+}
+
+HOLLOW_EXPORT int hollow_list_monitors(char *buffer, int capacity)
+{
+    WinJsonBuf b;
+    ZeroMemory(&b, sizeof(b));
+    win_json_append(&b, "[");
+    EnumDisplayMonitors(NULL, NULL, win_monitor_enum, (LPARAM)&b);
+    win_json_append(&b, "]");
+    int required = win_copy_buffer(b.data ? b.data : "[]", buffer, capacity);
+    free(b.data);
+    return required;
+}
+
+#define WIN_MAX_NATIVE_MODULES 32
+typedef const char *(__cdecl *HollowPluginInvoke)(const char *, const char *);
+typedef void (__cdecl *HollowPluginDispose)(void);
+typedef struct WinNativeModule {
+    HMODULE library;
+    HollowPluginInvoke invoke;
+    HollowPluginDispose dispose;
+    char *name;
+} WinNativeModule;
+static WinNativeModule win_modules[WIN_MAX_NATIVE_MODULES];
+
+HOLLOW_EXPORT int hollow_native_module_load(const char *path, const char *name)
+{
+    const char *source = (path && *path) ? path : name;
+    if (!source || !*source) return 0;
+    WCHAR *wide = utf8_to_wide_alloc(source);
+    if (!wide) return 0;
+    HMODULE lib = LoadLibraryW(wide);
+    free(wide);
+    if (!lib) return 0;
+    HollowPluginInvoke invoke = (HollowPluginInvoke)(void *)GetProcAddress(lib, "hollow_plugin_invoke");
+    if (!invoke) { FreeLibrary(lib); return 0; }
+    HollowPluginDispose dispose = (HollowPluginDispose)(void *)GetProcAddress(lib, "hollow_plugin_dispose");
+    for (int i = 0; i < WIN_MAX_NATIVE_MODULES; i++) {
+        if (!win_modules[i].library) {
+            win_modules[i].library = lib;
+            win_modules[i].invoke = invoke;
+            win_modules[i].dispose = dispose;
+            win_modules[i].name = hollow_strdup(name && *name ? name : source);
+            return i + 1;
+        }
+    }
+    FreeLibrary(lib);
+    return 0;
+}
+
+HOLLOW_EXPORT int hollow_native_module_call(int handle, const char *method, const char *args_json, char *buffer, int capacity)
+{
+    if (handle <= 0 || handle > WIN_MAX_NATIVE_MODULES) return 0;
+    WinNativeModule *mod = &win_modules[handle - 1];
+    if (!mod->library || !mod->invoke) return 0;
+    const char *result = mod->invoke(method ? method : "", args_json ? args_json : "{}");
+    return win_copy_buffer(result ? result : "null", buffer, capacity);
+}
+
+HOLLOW_EXPORT void hollow_native_module_unload(int handle)
+{
+    if (handle <= 0 || handle > WIN_MAX_NATIVE_MODULES) return;
+    WinNativeModule *mod = &win_modules[handle - 1];
+    if (!mod->library) return;
+    if (mod->dispose) mod->dispose();
+    FreeLibrary(mod->library);
+    free(mod->name);
+    ZeroMemory(mod, sizeof(*mod));
+}

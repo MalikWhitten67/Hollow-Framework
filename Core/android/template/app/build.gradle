@@ -2,6 +2,20 @@ plugins {
     id 'com.android.application'
 }
 
+// Release signing reads either keystore.properties in the generated project
+// root or HOLLOW_KEYSTORE / HOLLOW_KEYSTORE_PASSWORD / HOLLOW_KEY_ALIAS /
+// HOLLOW_KEY_PASSWORD environment variables. Without them release builds stay
+// unsigned (assembleRelease still works, install needs a signed APK).
+def hollowKeystoreProps = new Properties()
+def hollowKeystorePropsFile = rootProject.file("keystore.properties")
+if (hollowKeystorePropsFile.exists()) {
+    hollowKeystorePropsFile.withInputStream { hollowKeystoreProps.load(it) }
+}
+def hollowStoreFile = hollowKeystoreProps["storeFile"] ?: System.getenv("HOLLOW_KEYSTORE")
+def hollowStorePassword = hollowKeystoreProps["storePassword"] ?: System.getenv("HOLLOW_KEYSTORE_PASSWORD")
+def hollowKeyAlias = hollowKeystoreProps["keyAlias"] ?: System.getenv("HOLLOW_KEY_ALIAS")
+def hollowKeyPassword = hollowKeystoreProps["keyPassword"] ?: System.getenv("HOLLOW_KEY_PASSWORD")
+
 android {
     // Fixed: the Java package and the JNI exports in Core/android/android_jni.c
     // (Java_com_vaderjs_hollow_HollowNative_*) are generated for this package.
@@ -37,6 +51,17 @@ android {
         }
     }
 
+    signingConfigs {
+        release {
+            if (hollowStoreFile) {
+                storeFile rootProject.file(hollowStoreFile)
+                storePassword hollowStorePassword
+                keyAlias hollowKeyAlias
+                keyPassword hollowKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             debuggable true
@@ -44,6 +69,9 @@ android {
         }
         release {
             minifyEnabled false
+            if (hollowStoreFile) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

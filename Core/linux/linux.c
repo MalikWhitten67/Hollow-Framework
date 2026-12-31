@@ -28,6 +28,8 @@
 #include <poll.h>
 #include <time.h>
 #include <unistd.h>
+#include <strings.h>
+#include <dlfcn.h>
 
 #include "../hollow.h"
 #include "../common/hollow_core.c"
@@ -46,6 +48,7 @@ static unsigned char key_down[256] = {0};
 
 static int screen = 0;
 static int running = 0;
+static int tray_visible;
 static int fullscreen_active = 0;
 static GC gc = NULL;
 
@@ -99,6 +102,9 @@ static void create_cursors(void);
 static void destroy_cursors(void);
 static void process_event(XEvent *ev);
 static void clipboard_handle_event(XEvent *ev);
+static int handle_linux_tray_event(XEvent *ev);
+static int linux_query_theme(void);
+static void linux_poll_theme_change(void);
 static void clipboard_intern_atoms(void);
 static Window clipboard_owner_window(void);
 static int clipboard_wait_notify(Window requestor, Atom selection, XEvent *out, int timeout_ms);
@@ -248,6 +254,7 @@ static void remove_linux_window_record(Window w) {
 static void linux_release_shared(void) {
     destroy_cairo();
     destroy_cursors();
+    if (display && tray_visible) hollow_tray_hide();
     if (display && clipboard_window) {
         XDestroyWindow(display, clipboard_window);
         clipboard_window = 0;
@@ -1107,7 +1114,102 @@ static int handle_xdnd_client_message(XEvent *ev) {
     return 1;
 }
 
+
+/* ---------------------------------------------------------
+   XEmbed system tray icon (_NET_SYSTEM_TRAY_S<screen>)
+--------------------------------------------------------- */
+
+static Window tray_window = 0;
+static Window tray_embedder = 0;
+static int tray_visible = 0;
+static int tray_icon_size = 22;
+static Atom tray_selection_atom = None;
+static Atom tray_manager_atom = None;
+static Atom tray_opcode_atom = None;
+static Atom tray_xembed_atom = None;
+static Time tray_last_click = 0;
+static int tray_events[32];
+static int tray_event_head = 0;
+static int tray_event_count = 0;
+
+static void linux_push_tray_event(int code) {
+    if (tray_event_count >= 32) {
+        tray_event_head = (tray_event_head + 1) % 32;
+        tray_event_count--;
+    }
+    tray_events[(tray_event_head + tray_event_count) % 32] = code;
+    tray_event_count++;
+}
+
+static void tray_send_xembed(Window target, Atom message, long detail, long data1, long data2) {
+    if (!display || !target || tray_xembed_atom == None) return;
+    XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = target;
+    ev.xclient.message_type = tray_xembed_atom;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = (long)CurrentTime;
+    ev.xclient.data.l[1] = detail;
+    ev.xclient.data.l[2] = data1;
+    ev.xclient.data.l[3] = data2;
+    ev.xclient.data.l[4] = (long)message;
+    XSendEvent(display, target, False, NoEventMask, &ev);
+}
+
+static int handle_linux_tray_event(XEvent *ev) {
+    if (!tray_window || !display) return 0;
+    if (ev->xany.window == tray_window) {
+        if (ev->type == ButtonRelease) {
+            unsigned int button = ev->xbutton.button;
+            if (button == Button3) {
+                linux_push_tray_event(HOLLOW_TRAY_EVENT_RIGHT_CLICK);
+            } else if (button == Button1) {
+                if (tray_last_click && ev->xbutton.time - tray_last_click < 400) {
+                    tray_last_click = 0;
+                    linux_push_tray_event(HOLLOW_TRAY_EVENT_DOUBLE_CLICK);
+                } else {
+                    tray_last_click = ev->xbutton.time ? ev->xbutton.time : 1;
+                    linux_push_tray_event(HOLLOW_TRAY_EVENT_CLICK);
+                }
+            }
+        } else if (ev->type == DestroyNotify) {
+            tray_window = 0;
+            tray_embedder = 0;
+            tray_visible = 0;
+        }
+        return 1;
+    }
+    if (ev->type == SelectionClear && (Atom)ev->xselectionclear.selection == tray_selection_atom) {
+        /* Another tray took over the selection; drop our icon window. */
+        if (tray_window) XDestroyWindow(display, tray_window);
+        tray_window = 0;
+        tray_embedder = 0;
+        tray_visible = 0;
+        return 1;
+    }
+    if (ev->type == ClientMessage && tray_opcode_atom != None &&
+        ev->xclient.message_type == tray_opcode_atom) {
+        long opcode = ev->xclient.data.l[1];
+        if (opcode == 0) { /* SYSTEM_TRAY_REQUEST_DOCK */
+            Window embedder = (Window)ev->xclient.data.l[2];
+            if (embedder && tray_window) {
+                if (tray_embedder && tray_embedder != embedder) XReparentWindow(display, tray_window, 0, 0, 0);
+                tray_embedder = embedder;
+                tray_send_xembed(embedder, None, 0, (long)tray_window, 0);
+                XReparentWindow(display, tray_window, embedder, 0, 0);
+                XResizeWindow(display, tray_window, (unsigned int)tray_icon_size, (unsigned int)tray_icon_size);
+                XMapRaised(display, tray_window);
+                XFlush(display);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static void process_event(XEvent *ev) {
+    if (handle_linux_tray_event(ev)) return;
     switch (ev->type) {
 
         case KeyPress:
@@ -1878,6 +1980,7 @@ HOLLOW_EXPORT int hollow_poll_events(void) {
     }
 
     if (display && running) {
+        linux_poll_theme_change();
         hollow_linux_media_tick();
         render_frame();
     }
@@ -2640,18 +2743,325 @@ HOLLOW_EXPORT int hollow_notify(const char *title, const char *body) {
 #endif
 }
 
-/* The system tray is not implemented on Linux yet. */
+/* XEmbed system tray client: send a dock request to the _NET_SYSTEM_TRAY_S<screen>
+   manager. Without a running tray manager show returns 0. Click, double-click
+   and right-click events are queued from the icon window's button releases. */
 HOLLOW_EXPORT int hollow_tray_show(const char *tooltip, const char *icon_path) {
-    (void)tooltip; (void)icon_path;
-    return 0;
+    (void)icon_path;
+    if (!display) return 0;
+    if (tray_visible && tray_window) {
+        if (tooltip && *tooltip) XStoreName(display, tray_window, tooltip);
+        XFlush(display);
+        return 1;
+    }
+    int screen_num = DefaultScreen(display);
+    char selection_name[64];
+    snprintf(selection_name, sizeof(selection_name), "_NET_SYSTEM_TRAY_S%d", screen_num);
+    tray_selection_atom = XInternAtom(display, selection_name, False);
+    tray_manager_atom = XInternAtom(display, "MANAGER", False);
+    tray_opcode_atom = XInternAtom(display, "_NET_SYSTEM_TRAY_OPCODE", False);
+    tray_xembed_atom = XInternAtom(display, "_XEMBED", False);
+
+    Window manager = XGetSelectionOwner(display, tray_selection_atom);
+    if (!manager) return 0;
+
+    XSetWindowAttributes attrs;
+    memset(&attrs, 0, sizeof(attrs));
+    attrs.override_redirect = True;
+    attrs.background_pixel = 0x3b82f6;
+    attrs.event_mask = ButtonPressMask | ButtonReleaseMask | ExposureMask | StructureNotifyMask;
+    Window icon = XCreateWindow(
+        display, RootWindow(display, screen_num), 0, 0,
+        (unsigned int)tray_icon_size, (unsigned int)tray_icon_size, 0,
+        CopyFromParent, InputOutput, CopyFromParent,
+        CWOverrideRedirect | CWBackPixel | CWEventMask, &attrs);
+    if (!icon) return 0;
+
+    if (tooltip && *tooltip) XStoreName(display, icon, tooltip);
+    XClassHint hint;
+    hint.res_name = (char *)"hollow";
+    hint.res_class = (char *)"Hollow";
+    XSetClassHint(display, icon, &hint);
+
+    tray_window = icon;
+    tray_embedder = 0;
+    tray_last_click = 0;
+    tray_visible = 1;
+
+    XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = manager;
+    ev.xclient.message_type = tray_opcode_atom;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = (long)CurrentTime;
+    ev.xclient.data.l[1] = 0; /* SYSTEM_TRAY_REQUEST_DOCK */
+    ev.xclient.data.l[2] = (long)icon;
+    ev.xclient.data.l[3] = 0;
+    ev.xclient.data.l[4] = 0;
+    XSendEvent(display, manager, False, NoEventMask, &ev);
+    XFlush(display);
+    return 1;
 }
 
 HOLLOW_EXPORT void hollow_tray_hide(void) {
+    if (display && tray_window) {
+        XDestroyWindow(display, tray_window);
+        XFlush(display);
+    }
+    tray_window = 0;
+    tray_embedder = 0;
+    tray_visible = 0;
+    tray_last_click = 0;
 }
 
 HOLLOW_EXPORT int hollow_tray_get_event(void) {
+    if (tray_event_count <= 0) return 0;
+    int event = tray_events[tray_event_head];
+    tray_event_head = (tray_event_head + 1) % 32;
+    tray_event_count--;
+    return event;
+}
+
+/* ---------------------------------------------------------
+   OS theme, monitors, async picker and native modules
+--------------------------------------------------------- */
+
+static int linux_query_theme(void) {
+    const char *override = getenv("HOLLOW_THEME");
+    if (override && *override) {
+        if (strcasecmp(override, "dark") == 0) return 2;
+        if (strcasecmp(override, "light") == 0) return 1;
+    }
+#if defined(HOLLOW_HAVE_GTK3)
+    if (ensure_gtk_initialized()) {
+        GtkSettings *settings = gtk_settings_get_default();
+        if (settings) {
+            gboolean prefer_dark = FALSE;
+            gchar *theme_name = NULL;
+            g_object_get(settings,
+                "gtk-application-prefer-dark-theme", &prefer_dark,
+                "gtk-theme-name", &theme_name,
+                NULL);
+            int dark = prefer_dark ? 1 : 0;
+            if (theme_name) {
+                gchar *lower = g_ascii_strdown(theme_name, -1);
+                if (lower && strstr(lower, "dark")) dark = 1;
+                g_free(lower);
+            }
+            g_free(theme_name);
+            return dark ? 2 : 1;
+        }
+    }
+#endif
+    return 1;
+}
+
+HOLLOW_EXPORT int hollow_get_system_theme(void) {
+    return linux_query_theme();
+}
+
+static void linux_poll_theme_change(void) {
+    static int last_theme = -1;
+    int theme = linux_query_theme();
+    if (last_theme != -1 && theme != last_theme) hollow_platform_push_appearance(theme);
+    last_theme = theme;
+}
+
+HOLLOW_EXPORT int hollow_set_soft_keyboard(int visible) { (void)visible; return 0; }
+HOLLOW_EXPORT int hollow_set_back_handler(int enabled) { (void)enabled; return 0; }
+
+static int linux_pick_request_id = 0;
+
+HOLLOW_EXPORT int hollow_pick_file_async(int mode, const char *title, const char *filters, const char *default_name) {
+    if (mode < 0 || mode > 2) return 0;
+    char *buffer = (char *)calloc(1, 32768);
+    if (!buffer) return 0;
+    int ok = 0;
+    if (mode == 1)
+        ok = hollow_save_file_dialog(buffer, 32768, title, default_name, filters);
+    else if (mode == 2)
+        ok = hollow_pick_folder(buffer, 32768);
+    else
+        ok = hollow_open_file_dialog(buffer, 32768, title, filters);
+    linux_pick_request_id++;
+    if (linux_pick_request_id <= 0) linux_pick_request_id = 1;
+    hollow_platform_push_pick_result(ok, buffer);
+    free(buffer);
+    return linux_pick_request_id;
+}
+
+typedef struct LinuxJsonBuf { char *data; size_t len; size_t cap; } LinuxJsonBuf;
+
+static void linux_json_reserve(LinuxJsonBuf *b, size_t extra) {
+    if (b->len + extra + 1 <= b->cap) return;
+    size_t next = b->cap ? b->cap * 2 : 256;
+    while (next < b->len + extra + 1) next *= 2;
+    char *grown = (char *)realloc(b->data, next);
+    if (!grown) return;
+    b->data = grown;
+    b->cap = next;
+}
+
+static void linux_json_append(LinuxJsonBuf *b, const char *text) {
+    if (!text) return;
+    size_t n = strlen(text);
+    linux_json_reserve(b, n);
+    if (b->len + n + 1 > b->cap) return;
+    memcpy(b->data + b->len, text, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+}
+
+static void linux_json_append_escaped(LinuxJsonBuf *b, const char *text) {
+    linux_json_append(b, "\"");
+    for (const unsigned char *p = (const unsigned char *)(text ? text : ""); *p; p++) {
+        if (*p == '"' || *p == '\\') { char pair[3] = { '\\', (char)*p, 0 }; linux_json_append(b, pair); }
+        else if (*p < 0x20) { char esc[8]; snprintf(esc, sizeof(esc), "\\u%04x", *p); linux_json_append(b, esc); }
+        else { char ch[2] = { (char)*p, 0 }; linux_json_append(b, ch); }
+    }
+    linux_json_append(b, "\"");
+}
+
+static void linux_append_monitor(LinuxJsonBuf *b, const char *name, int x, int y, int w, int h,
+                                 int wx, int wy, int ww, int wh, double scale, int primary) {
+    char part[512];
+    if (b->len > 2) linux_json_append(b, ",");
+    linux_json_append(b, "{\"name\":");
+    linux_json_append_escaped(b, name);
+    snprintf(part, sizeof(part),
+        ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"workX\":%d,\"workY\":%d,\"workWidth\":%d,\"workHeight\":%d,\"scale\":%.3f,\"primary\":%s}",
+        x, y, w, h, wx, wy, ww, wh, scale, primary ? "true" : "false");
+    linux_json_append(b, part);
+}
+
+typedef struct LinuxXrrMonitorInfo {
+    unsigned long name;
+    int primary;
+    int automatic;
+    int noutput;
+    int x, y, width, height;
+    int mwidth, mheight;
+    void *outputs;
+} LinuxXrrMonitorInfo;
+typedef LinuxXrrMonitorInfo *(*LinuxXrrGetMonitorsFn)(Display *, Window, int, int *);
+typedef void (*LinuxXrrFreeMonitorsFn)(LinuxXrrMonitorInfo *);
+
+static void linux_fallback_monitor(LinuxJsonBuf *b) {
+    double scale = (double)hollow_platform_get_dpi_scale();
+    if (scale < 0.5) scale = 1.0;
+    int w = 1920, h = 1080;
+    if (display) {
+        Window root_ret = 0; int rx = 0, ry = 0; unsigned int rw = 0, rh = 0, bw = 0, depth = 0;
+        if (XGetGeometry(display, DefaultRootWindow(display), &root_ret, &rx, &ry, &rw, &rh, &bw, &depth) && rw > 0 && rh > 0) {
+            w = (int)((double)rw / scale + 0.5);
+            h = (int)((double)rh / scale + 0.5);
+        }
+    }
+    linux_append_monitor(b, "Primary", 0, 0, w, h, 0, 0, w, h, scale, 1);
+}
+
+HOLLOW_EXPORT int hollow_list_monitors(char *buffer, int capacity) {
+    LinuxJsonBuf b;
+    memset(&b, 0, sizeof(b));
+    linux_json_append(&b, "[");
+    int count = 0;
+    if (display) {
+        void *lib = dlopen("libXrandr.so.2", RTLD_LAZY | RTLD_LOCAL);
+        if (!lib) lib = dlopen("libXrandr.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (lib) {
+            LinuxXrrGetMonitorsFn get_monitors = (LinuxXrrGetMonitorsFn)(void *)dlsym(lib, "XRRGetMonitors");
+            LinuxXrrFreeMonitorsFn free_monitors = (LinuxXrrFreeMonitorsFn)(void *)dlsym(lib, "XRRFreeMonitors");
+            if (get_monitors && free_monitors) {
+                LinuxXrrMonitorInfo *mons = get_monitors(display, DefaultRootWindow(display), 1, &count);
+                if (mons && count > 0) {
+                    double scale = (double)hollow_platform_get_dpi_scale();
+                    if (scale < 0.5) scale = 1.0;
+                    for (int i = 0; i < count; i++) {
+                        char name[128];
+                        const char *label = name;
+                        char *atom_name = mons[i].name ? XGetAtomName(display, (Atom)mons[i].name) : NULL;
+                        if (atom_name) { snprintf(name, sizeof(name), "%s", atom_name); XFree(atom_name); }
+                        else snprintf(name, sizeof(name), "Monitor %d", i + 1);
+                        int x = (int)((double)mons[i].x / scale);
+                        int y = (int)((double)mons[i].y / scale);
+                        int w = (int)((double)mons[i].width / scale + 0.5);
+                        int h = (int)((double)mons[i].height / scale + 0.5);
+                        linux_append_monitor(&b, label, x, y, w, h, x, y, w, h, scale, mons[i].primary ? 1 : 0);
+                    }
+                    free_monitors(mons);
+                } else if (mons) {
+                    free_monitors(mons);
+                    count = 0;
+                }
+            }
+            dlclose(lib);
+        }
+    }
+    if (count == 0) linux_fallback_monitor(&b);
+    linux_json_append(&b, "]");
+    const char *json = b.data ? b.data : "[]";
+    int required = (int)strlen(json) + 1;
+    if (buffer && capacity >= required && capacity > 0) memcpy(buffer, json, (size_t)required);
+    else if (buffer && capacity > 0) buffer[0] = '\0';
+    free(b.data);
+    return required;
+}
+
+#define LINUX_MAX_NATIVE_MODULES 32
+typedef const char *(*LinuxPluginInvoke)(const char *, const char *);
+typedef void (*LinuxPluginDispose)(void);
+typedef struct LinuxNativeModule {
+    void *library;
+    LinuxPluginInvoke invoke;
+    LinuxPluginDispose dispose;
+    char *name;
+} LinuxNativeModule;
+static LinuxNativeModule linux_modules[LINUX_MAX_NATIVE_MODULES];
+
+HOLLOW_EXPORT int hollow_native_module_load(const char *path, const char *name) {
+    const char *source = (path && *path) ? path : name;
+    if (!source || !*source) return 0;
+    void *lib = dlopen(source, RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return 0;
+    LinuxPluginInvoke invoke = (LinuxPluginInvoke)(void *)dlsym(lib, "hollow_plugin_invoke");
+    if (!invoke) { dlclose(lib); return 0; }
+    LinuxPluginDispose dispose = (LinuxPluginDispose)(void *)dlsym(lib, "hollow_plugin_dispose");
+    for (int i = 0; i < LINUX_MAX_NATIVE_MODULES; i++) {
+        if (!linux_modules[i].library) {
+            linux_modules[i].library = lib;
+            linux_modules[i].invoke = invoke;
+            linux_modules[i].dispose = dispose;
+            linux_modules[i].name = hollow_strdup(name && *name ? name : source);
+            return i + 1;
+        }
+    }
+    dlclose(lib);
     return 0;
 }
+
+HOLLOW_EXPORT int hollow_native_module_call(int handle, const char *method, const char *args_json, char *buffer, int capacity) {
+    if (handle <= 0 || handle > LINUX_MAX_NATIVE_MODULES) return 0;
+    LinuxNativeModule *mod = &linux_modules[handle - 1];
+    if (!mod->library || !mod->invoke) return 0;
+    const char *result = mod->invoke(method ? method : "", args_json ? args_json : "{}");
+    const char *text = result ? result : "null";
+    int required = (int)strlen(text) + 1;
+    if (buffer && capacity >= required && capacity > 0) memcpy(buffer, text, (size_t)required);
+    else if (buffer && capacity > 0) buffer[0] = '\0';
+    return required;
+}
+
+HOLLOW_EXPORT void hollow_native_module_unload(int handle) {
+    if (handle <= 0 || handle > LINUX_MAX_NATIVE_MODULES) return;
+    LinuxNativeModule *mod = &linux_modules[handle - 1];
+    if (!mod->library) return;
+    if (mod->dispose) mod->dispose();
+    dlclose(mod->library);
+    free(mod->name);
+    memset(mod, 0, sizeof(*mod));
+}
+
 
 /* Native audio/video playback: GStreamer 1.0 on Linux (linux_media.c). */
 #include "linux_media.c"
