@@ -444,6 +444,300 @@ static JSValue js_is_fullscreen(JSContext *ctx, JSValueConst this_val, int argc,
 }
 
 /* ---------------------------------------------------------------
+   __hollowNative: multiple windows, window controls, lifecycle, drag-drop,
+   deep links and clipboard images
+   --------------------------------------------------------------- */
+
+static JSValue js_create_window_ex(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *title = arg_str(ctx, argc, argv, 2, "");
+    int result = hollow_create_window_ex(
+        arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1), title,
+        arg_i32(ctx, argc, argv, 3), arg_i32(ctx, argc, argv, 4),
+        arg_i32(ctx, argc, argv, 5));
+    free_str(ctx, title, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_window_select(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    return JS_NewInt32(ctx, hollow_window_select(arg_i32(ctx, argc, argv, 0)));
+}
+
+static JSValue js_window_get_id(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_window_get_id());
+}
+
+static JSValue js_window_list(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    int capacity = arg_i32(ctx, argc, argv, 0);
+    if (capacity <= 0) capacity = 64;
+    if (capacity > 256) capacity = 256;
+    int total = hollow_window_list(NULL, 0);
+    int count = total > 0 ? (total < capacity ? total : capacity) : 0;
+    JSValue array = JS_NewArray(ctx);
+    if (count > 0) {
+        int ids[256];
+        int written = hollow_window_list(ids, count);
+        if (written < 0) written = 0;
+        if (written > count) written = count;
+        for (int i = 0; i < written; i++)
+            JS_SetPropertyUint32(ctx, array, (uint32_t)i, JS_NewInt32(ctx, ids[i]));
+    }
+    return array;
+}
+
+static JSValue js_window_set_title(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *title = arg_str(ctx, argc, argv, 0, "");
+    hollow_window_set_title(title);
+    free_str(ctx, title, "");
+    return JS_UNDEFINED;
+}
+
+static JSValue js_window_get_title(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    int required = hollow_window_get_title(NULL, 0);
+    if (required <= 0 || required > (1 << 16)) return JS_NewString(ctx, "");
+    if (required == 1) return JS_NewString(ctx, "");
+    char *buffer = (char *)malloc((size_t)required);
+    if (!buffer) return JS_NewString(ctx, "");
+    int written = hollow_window_get_title(buffer, required);
+    size_t length = written > 0 ? (size_t)written : 0;
+    if (length > (size_t)required) length = (size_t)required;
+    if (length > 0 && buffer[length - 1] == '\0') length--;
+    JSValue result = JS_NewStringLen(ctx, buffer, length);
+    free(buffer);
+    return result;
+}
+
+static JSValue js_window_set_size(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_window_set_size(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_window_get_size(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    int width = 0, height = 0;
+    hollow_window_get_size(&width, &height);
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "width", JS_NewInt32(ctx, width));
+    JS_SetPropertyStr(ctx, obj, "height", JS_NewInt32(ctx, height));
+    return obj;
+}
+
+static JSValue js_window_set_position(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_window_set_position(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_window_get_position(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    int x = 0, y = 0;
+    hollow_window_get_position(&x, &y);
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "x", JS_NewInt32(ctx, x));
+    JS_SetPropertyStr(ctx, obj, "y", JS_NewInt32(ctx, y));
+    return obj;
+}
+
+static JSValue js_window_center(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_window_center();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_window_set_min_size(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_window_set_min_size(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_window_set_max_size(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_window_set_max_size(arg_i32(ctx, argc, argv, 0), arg_i32(ctx, argc, argv, 1));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_window_maximize(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_window_maximize();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_window_unmaximize(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_window_unmaximize();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_window_minimize(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_window_minimize();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_window_restore(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_window_restore();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_window_is_maximized(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_window_is_maximized());
+}
+
+static JSValue js_window_is_minimized(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_window_is_minimized());
+}
+
+static JSValue js_poll_lifecycle_event(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_poll_lifecycle_event());
+}
+
+static JSValue js_enable_file_drop(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    hollow_enable_file_drop(arg_i32(ctx, argc, argv, 0));
+    return JS_UNDEFINED;
+}
+
+static JSValue js_drop_event_count(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_drop_event_count());
+}
+
+static JSValue js_drop_file_count(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_drop_file_count());
+}
+
+static JSValue js_get_drop_file(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    int index = arg_i32(ctx, argc, argv, 0);
+    int required = hollow_get_drop_file(index, NULL, 0);
+    if (required < 0 || required > (1 << 16)) return JS_NULL;
+    char *buffer = (char *)malloc((size_t)required + 1);
+    if (!buffer) return JS_NULL;
+    int written = hollow_get_drop_file(index, buffer, required + 1);
+    JSValue result = JS_NULL;
+    if (written >= 0) {
+        size_t length = (size_t)written;
+        if (length > (size_t)required + 1) length = (size_t)required + 1;
+        result = JS_NewStringLen(ctx, buffer, length);
+    }
+    free(buffer);
+    return result;
+}
+
+static JSValue js_get_drop_position(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    int x = 0, y = 0;
+    hollow_get_drop_position(&x, &y);
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "x", JS_NewInt32(ctx, x));
+    JS_SetPropertyStr(ctx, obj, "y", JS_NewInt32(ctx, y));
+    return obj;
+}
+
+static JSValue js_drop_event_pop(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    hollow_drop_event_pop();
+    return JS_UNDEFINED;
+}
+
+static JSValue js_poll_url(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    int required = hollow_poll_url(NULL, 0);
+    if (required <= 0 || required > (1 << 16)) return JS_NULL;
+    char *buffer = (char *)malloc((size_t)required);
+    if (!buffer) return JS_NULL;
+    int written = hollow_poll_url(buffer, required);
+    JSValue result = JS_NULL;
+    if (written > 0) {
+        size_t length = (size_t)written;
+        if (length > (size_t)required) length = (size_t)required;
+        if (length > 0 && buffer[length - 1] == '\0') length--;
+        result = JS_NewStringLen(ctx, buffer, length);
+    }
+    free(buffer);
+    return result;
+}
+
+static const uint8_t *arg_bytes(JSContext *ctx, JSValueConst value, size_t *out_len, JSValue *keep_alive) {
+    *keep_alive = JS_UNDEFINED;
+    *out_len = 0;
+    if (JS_IsUndefined(value) || JS_IsNull(value)) return NULL;
+    size_t size = 0;
+    uint8_t *data = JS_GetArrayBuffer(ctx, &size, value);
+    if (data) {
+        *out_len = size;
+        *keep_alive = JS_DupValue(ctx, value);
+        return data;
+    }
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    size_t offset = 0, length = 0;
+    JSValue buffer = JS_GetTypedArrayBuffer(ctx, value, &offset, &length, NULL);
+    if (JS_IsException(buffer)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return NULL;
+    }
+    data = JS_GetArrayBuffer(ctx, &size, buffer);
+    if (!data || offset > size || length > size - offset) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, buffer);
+        return NULL;
+    }
+    *out_len = length;
+    *keep_alive = buffer;
+    return data + offset;
+}
+
+static JSValue js_clipboard_get_image(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    int width = 0, height = 0;
+    int required = hollow_clipboard_get_image(&width, &height, NULL, 0);
+    if (required <= 0 || width <= 0 || height <= 0) return JS_NULL;
+    char *buffer = (char *)malloc((size_t)required);
+    if (!buffer) return JS_NULL;
+    int written = hollow_clipboard_get_image(&width, &height, buffer, required);
+    if (written <= 0 || width <= 0 || height <= 0) {
+        free(buffer);
+        return JS_NULL;
+    }
+    size_t length = (size_t)written;
+    if (length > (size_t)required) length = (size_t)required;
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "width", JS_NewInt32(ctx, width));
+    JS_SetPropertyStr(ctx, obj, "height", JS_NewInt32(ctx, height));
+    JS_SetPropertyStr(ctx, obj, "rgba", JS_NewArrayBufferCopy(ctx, (const uint8_t *)buffer, length));
+    free(buffer);
+    return obj;
+}
+
+static JSValue js_clipboard_set_image(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    int width = arg_i32(ctx, argc, argv, 0);
+    int height = arg_i32(ctx, argc, argv, 1);
+    if (argc < 3 || width <= 0 || height <= 0) return JS_NewInt32(ctx, 0);
+    size_t length = 0;
+    JSValue keep = JS_UNDEFINED;
+    const uint8_t *data = arg_bytes(ctx, argv[2], &length, &keep);
+    if (!data) return JS_NewInt32(ctx, 0);
+    long long required = (long long)width * (long long)height * 4LL;
+    int result = 0;
+    if (required > 0 && required <= 64LL * 1024 * 1024 && length >= (size_t)required)
+        result = hollow_clipboard_set_image(width, height, data);
+    JS_FreeValue(ctx, keep);
+    return JS_NewInt32(ctx, result);
+}
+
+/* ---------------------------------------------------------------
    __hollowNative: native media playback
    --------------------------------------------------------------- */
 
@@ -978,6 +1272,35 @@ static void install_native(JSContext *ctx) {
     add_fn(ctx, native, "hollow_close_window", js_close_window, 0);
     add_fn(ctx, native, "hollow_set_fullscreen", js_set_fullscreen, 1);
     add_fn(ctx, native, "hollow_is_fullscreen", js_is_fullscreen, 0);
+    add_fn(ctx, native, "hollow_create_window_ex", js_create_window_ex, 6);
+    add_fn(ctx, native, "hollow_window_select", js_window_select, 1);
+    add_fn(ctx, native, "hollow_window_get_id", js_window_get_id, 0);
+    add_fn(ctx, native, "hollow_window_list", js_window_list, 1);
+    add_fn(ctx, native, "hollow_window_set_title", js_window_set_title, 1);
+    add_fn(ctx, native, "hollow_window_get_title", js_window_get_title, 0);
+    add_fn(ctx, native, "hollow_window_set_size", js_window_set_size, 2);
+    add_fn(ctx, native, "hollow_window_get_size", js_window_get_size, 0);
+    add_fn(ctx, native, "hollow_window_set_position", js_window_set_position, 2);
+    add_fn(ctx, native, "hollow_window_get_position", js_window_get_position, 0);
+    add_fn(ctx, native, "hollow_window_center", js_window_center, 0);
+    add_fn(ctx, native, "hollow_window_set_min_size", js_window_set_min_size, 2);
+    add_fn(ctx, native, "hollow_window_set_max_size", js_window_set_max_size, 2);
+    add_fn(ctx, native, "hollow_window_maximize", js_window_maximize, 0);
+    add_fn(ctx, native, "hollow_window_unmaximize", js_window_unmaximize, 0);
+    add_fn(ctx, native, "hollow_window_minimize", js_window_minimize, 0);
+    add_fn(ctx, native, "hollow_window_restore", js_window_restore, 0);
+    add_fn(ctx, native, "hollow_window_is_maximized", js_window_is_maximized, 0);
+    add_fn(ctx, native, "hollow_window_is_minimized", js_window_is_minimized, 0);
+    add_fn(ctx, native, "hollow_poll_lifecycle_event", js_poll_lifecycle_event, 0);
+    add_fn(ctx, native, "hollow_enable_file_drop", js_enable_file_drop, 1);
+    add_fn(ctx, native, "hollow_drop_event_count", js_drop_event_count, 0);
+    add_fn(ctx, native, "hollow_drop_file_count", js_drop_file_count, 0);
+    add_fn(ctx, native, "hollow_get_drop_file", js_get_drop_file, 1);
+    add_fn(ctx, native, "hollow_get_drop_position", js_get_drop_position, 0);
+    add_fn(ctx, native, "hollow_drop_event_pop", js_drop_event_pop, 0);
+    add_fn(ctx, native, "hollow_poll_url", js_poll_url, 0);
+    add_fn(ctx, native, "hollow_clipboard_get_image", js_clipboard_get_image, 0);
+    add_fn(ctx, native, "hollow_clipboard_set_image", js_clipboard_set_image, 3);
     add_fn(ctx, native, "hollow_get_client_width", js_get_client_width, 0);
     add_fn(ctx, native, "hollow_get_client_height", js_get_client_height, 0);
     add_fn(ctx, native, "hollow_consume_resized", js_consume_resized, 0);

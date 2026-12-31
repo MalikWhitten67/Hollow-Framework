@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hollow — a heroic native UI runtime for TypeScript</title>
-<meta name="description" content="Hollow is a native desktop UI runtime for TypeScript and JSX. Real CSS, layout and events rendered straight to Windows, Linux and Android through an 85-symbol C ABI.">
+<meta name="description" content="Hollow is a native desktop UI runtime for TypeScript and JSX. Real CSS, layout and events rendered straight to Windows, Linux and Android through a 114-symbol C ABI.">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 2 44 18 58 14 52 30 60 40 44 42 40 60 32 48 24 60 20 42 4 40 12 30 6 14 20 18Z' fill='%237dd3fc'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/styles.css">
@@ -83,7 +83,7 @@
             <p class="hero-lead">
               a <span class="hl">native ui runtime</span> for typescript and jsx.<br>
               real css, layout, events and painting go straight to
-              <span class="hl">windows, linux &amp; android</span> through one <span class="hl">85-symbol c abi</span>.
+              <span class="hl">windows, linux &amp; android</span> through one <span class="hl">114-symbol c abi</span>.
               <span class="dim">no chromium. no webview. no browser engine inside your window.</span>
             </p>
 
@@ -138,10 +138,10 @@
                   </g>
                 </svg>
                 <span>Start building</span>
-                <span class="gem-chip">v0.3.0</span>
+                <span class="gem-chip">v0.4.0</span>
               </a>
               <a class="text-link" href="components.html">component reference <span aria-hidden="true">&#8599;</span></a>
-              <span class="cta-count"><b data-total-components>53</b> entries &middot; <b>85</b> abi symbols &middot; <b>358</b> tests</span>
+              <span class="cta-count"><b data-total-components>53</b> entries &middot; <b>114</b> abi symbols &middot; <b>380</b> tests</span>
             </div>
           </div>
         </div>
@@ -262,9 +262,9 @@
       <div class="band-body">
         <div class="headlines">
           <p><span class="stamp">no chromium</span> no webview, no electron, no browser engine inside your window.</p>
-          <p><span class="stamp">85 symbols</span> one c abi shared by the windows, linux and android backends &mdash; nothing renamed, nothing dropped.</p>
+          <p><span class="stamp">114 symbols</span> one c abi shared by the windows, linux and android backends &mdash; nothing renamed, nothing dropped.</p>
           <p><span class="stamp">~50 mb</span> single-file trimmed aot executable, measured on linux x64 with bun 1.5.0.</p>
-          <p><span class="stamp">358 tests</span> across 25 files on a stub backend &mdash; no native library needed to run them.</p>
+          <p><span class="stamp">380 tests</span> across 26 files on a stub backend &mdash; no native library needed to run them.</p>
         </div>
 
         <div class="stat-panel" data-tabs>
@@ -303,35 +303,35 @@
               <div class="metric-row best">
                 <span class="metric-name"><code>Core/hollow.h</code></span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">85</span>
-                <span class="metric-ratio">85/85</span>
+                <span class="metric-val">114</span>
+                <span class="metric-ratio">114/114</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">windows backend</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">85</span>
-                <span class="metric-ratio">85/85</span>
+                <span class="metric-val">114</span>
+                <span class="metric-ratio">114/114</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">linux backend</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">85</span>
-                <span class="metric-ratio">85/85</span>
+                <span class="metric-val">114</span>
+                <span class="metric-ratio">114/114</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">android backend</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">85</span>
-                <span class="metric-ratio">85/85</span>
+                <span class="metric-val">114</span>
+                <span class="metric-ratio">114/114</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">quickjs + stubs</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">85</span>
-                <span class="metric-ratio">85/85</span>
+                <span class="metric-val">114</span>
+                <span class="metric-ratio">114/114</span>
               </div>
             </div>
-            <p class="metric-note"><b>one abi, every backend.</b> windows, linux, android, the quickjs bridge and the test stub backend all expose the same 85 <code>hollow_*</code> symbols &mdash; the newest are <code>hollow_register_font</code> and <code>hollow_set_font_family</code> for custom fonts.</p>
+            <p class="metric-note"><b>one abi, every backend.</b> windows, linux, android, the quickjs bridge and the test stub backend all expose the same 114 <code>hollow_*</code> symbols &mdash; the newest include <code>hollow_create_window_ex</code>, <code>hollow_poll_lifecycle_event</code> and <code>hollow_clipboard_set_image</code> for multi-window apps, lifecycle events, drag-and-drop and clipboard images.</p>
           </div>
 
           <div class="metric-pane" id="facts-tests" role="tabpanel" aria-labelledby="facts-tab-tests" data-pane="tests" hidden>
@@ -340,31 +340,31 @@
                 <span class="metric-name">css, layout &amp; transforms</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
                 <span class="metric-val">80</span>
-                <span class="metric-ratio">24%</span>
+                <span class="metric-ratio">21%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">components, forms &amp; data</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:92%"></i></span>
                 <span class="metric-val">74</span>
-                <span class="metric-ratio">23%</span>
+                <span class="metric-ratio">19%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">framework core</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:76%"></i></span>
                 <span class="metric-val">61</span>
-                <span class="metric-ratio">18%</span>
+                <span class="metric-ratio">16%</span>
               </div>
               <div class="metric-row">
-                <span class="metric-name">platform, tooling &amp; devtools</span>
-                <span class="metric-bar"><i class="metric-fill" style="--w:64%"></i></span>
-                <span class="metric-val">51</span>
-                <span class="metric-ratio">15%</span>
+                <span class="metric-name">platform, windows &amp; devtools</span>
+                <span class="metric-bar"><i class="metric-fill" style="--w:91%"></i></span>
+                <span class="metric-val">73</span>
+                <span class="metric-ratio">19%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">media &amp; fullscreen</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:46%"></i></span>
                 <span class="metric-val">37</span>
-                <span class="metric-ratio">11%</span>
+                <span class="metric-ratio">10%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">storage</span>
@@ -379,7 +379,7 @@
                 <span class="metric-ratio">7%</span>
               </div>
             </div>
-            <p class="metric-note"><b>358 tests across 25 files</b> on a stub backend &mdash; no native library needed to run them. bars show tests per area; the highlighted row is the largest group. css/layout/transforms = 80 (45 css features, 25 transforms, 10 rounded clips); components = 74; framework core = 61; platform/tooling/devtools = 51 (incl. 2 installer packaging); media = 37; storage = 30; fonts, SVG &amp; images = 25 (6 font plumbing, 15 images/SVG/decoders, 4 QuickJS image host).</p>
+            <p class="metric-note"><b>380 tests across 26 files</b> on a stub backend &mdash; no native library needed to run them. bars show tests per area; the highlighted row is the largest group. css/layout/transforms = 80 (45 css features, 25 transforms, 10 rounded clips); components = 74; framework core = 61; platform/tools/devtools/windows = 73 (51 platform/tooling/devtools incl. 2 installer packaging + 22 windows/lifecycle/deep links/dnd); media = 37; storage = 30; fonts, SVG &amp; images = 25 (6 font plumbing, 15 images/SVG/decoders, 4 QuickJS image host).</p>
           </div>
         </div>
       </div>
@@ -590,8 +590,8 @@ bun run dev</code></pre>
       </div>
     </div>
     <div class="footer-bottom">
-      <span>Hollow v0.3.0 &middot; early pre-alpha</span>
-      <span>85 ABI symbols &middot; 358 tests &middot; Windows / Linux / Android</span>
+      <span>Hollow v0.4.0 &middot; early pre-alpha</span>
+      <span>114 ABI symbols &middot; 380 tests &middot; Windows / Linux / Android</span>
     </div>
   </div>
 </footer>

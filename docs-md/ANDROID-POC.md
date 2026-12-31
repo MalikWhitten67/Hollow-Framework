@@ -20,9 +20,9 @@ No WebView, no Bun on the device, no `bun:ffi` in the APK.
 | --- | --- | --- |
 | Demo app (TSX) | demo/app.tsx` | Header, gradient hero card, host-clock timer, tap panel, keyboard/IME status, library `Button` |
 | Bundle script | build/android/bundle.ts` | `bun run build:android` → build/android/app/src/main/assets/hollow-app.js` (single IIFE, ~92 KB) |
-| QuickJS host | `Core/quickjs/hollow_quickjs.{c,h}` | Platform-neutral embedder; installs `__hollowNative` (all 85 ABI calls) and `__hollowHost` (`platform`, `setTimeout`, `clearTimeout`, `log`, `now`, plus the Android asset/cache helpers `resolvePath`, `readFileBase64`, `writeCacheFile`, `deleteFile`, `clearCacheFiles`; no storage backend, so `useStoredState`/`createSettings` stay in memory for the session) |
+| QuickJS host | `Core/quickjs/hollow_quickjs.{c,h}` | Platform-neutral embedder; installs `__hollowNative` (all 114 ABI calls) and `__hollowHost` (`platform`, `setTimeout`, `clearTimeout`, `log`, `now`, plus the Android asset/cache helpers `resolvePath`, `readFileBase64`, `writeCacheFile`, `deleteFile`, `clearCacheFiles`; no storage backend, so `useStoredState`/`createSettings` stay in memory for the session) |
 | Vendored QuickJS | `Core/quickjs/vendor/` | QuickJS 2025-09-13 (17 files, unmodified apart from line endings) |
-| Android backend | `Core/android/android.c` | Software renderer straight into `ANativeWindow_lock` RGBA_8888 buffers: rect, gradient, roundrect (1px AA), text (5x7 bitmap fallback plus stb_truetype fonts with COLR/CPAL color and CBDT/CBLC bitmap emoji) with clip + ellipsis, PNG/JPEG/GIF/BMP/WebP image decoding through stb_image with a 12-entry path+mtime LRU cache, bilinear premultiplied-alpha sampling and clip/alpha support, affine transforms (inverse-mapped software rasterizer for rect, gradient, roundrect, text and images), rounded clipping with 1px antialiased coverage on untransformed and transformed draws, box shadows through a signed-distance software falloff (untransformed when the element is transformed); all 85 Hollow ABI symbols |
+| Android backend | `Core/android/android.c` | Software renderer straight into `ANativeWindow_lock` RGBA_8888 buffers: rect, gradient, roundrect (1px AA), text (5x7 bitmap fallback plus stb_truetype fonts with COLR/CPAL color and CBDT/CBLC bitmap emoji) with clip + ellipsis, PNG/JPEG/GIF/BMP/WebP image decoding through stb_image with a 12-entry path+mtime LRU cache, bilinear premultiplied-alpha sampling and clip/alpha support, affine transforms (inverse-mapped software rasterizer for rect, gradient, roundrect, text and images), rounded clipping with 1px antialiased coverage on untransformed and transformed draws, box shadows through a signed-distance software falloff (untransformed when the element is transformed); all 114 Hollow ABI symbols |
 | JNI adapter | `Core/android/android_jni.c` | `Java_com_vaderjs_hollow_HollowNative_*` exports; logs under tags `HollowJNI` / `HollowJS` |
 | CMake build | `Core/android/CMakeLists.txt` | Static `hollow_quickjs` + shared `hollow` (`libhollow.so`), linked against `liblog`, `libandroid` and `libm` |
 | Java shell | build/android/app/src/main/java/com/vaderjs/hollow/` | `MainActivity` (asset loading, `Choreographer` pump), `HollowView` (`SurfaceView`, touch, hardware keys, IME), `HollowNative` (JNI declarations) |
@@ -114,7 +114,7 @@ demo/app.tsx                 MainActivity.onCreate
 runtime/quickjs-api.ts → runtime/api.ts                 │  (inside libhollow.so)
   hooks, JSX, layout, paint, events                     ▼
        │  __hollowNative + __hollowHost       Core/quickjs/hollow_quickjs.c
-       └──────────────────────────────────────►  85 ABI calls + timer table
+       └──────────────────────────────────────►  114 ABI calls + timer table
                                                          │
                                                          ▼
                                               Core/android/android.c
@@ -164,7 +164,7 @@ Verified in this workspace (Linux):
   - `Core/android/android.c`, `Core/android/android_jni.c` and
     `Core/quickjs/hollow_quickjs.c` compile with zero warnings;
   - linking `libhollow_test.so` with `-Wl,--no-undefined` succeeds; all 69
-    `hollow_*` ABI symbols of that earlier build (now 85) from `Core/hollow.h` and all 10
+    `hollow_*` ABI symbols of that earlier build (now 114) from `Core/hollow.h` and all 10
     `Java_com_vaderjs_hollow_HollowNative_*` exports are defined, and nothing
     outside libc/libm is left undefined.
   - The NDK compile error `redefinition of 'hollow_get_scale_factor'` (and the
@@ -223,8 +223,14 @@ Not verified here (no Android SDK/NDK/JDK in this workspace):
   pair `hollow_set_fullscreen` / `hollow_is_fullscreen` grew it to 82, and
   `hollow_fill_shadow` for box-shadow rendering took it to 83, and
   `hollow_register_font` / `hollow_set_font_family` for custom fonts took it
-  to 85: media is a no-op stub on Android/QuickJS, while fullscreen is a no-op
-  stub on Android and only the in-window overlay is used there. Box shadows are
+  to 85. The multi-window/window-control, file-drop-enable and clipboard-image
+  additions took it to 114: Android tracks the single activity surface as one
+  virtual window (additional `hollow_create_window_ex` windows share it and
+  update metadata), maximize/minimize are no-ops, file drops are not delivered,
+  and clipboard images use an in-process RGBA fallback; lifecycle, drop and URL
+  queues live in shared `hollow_core.c`. Media is a no-op stub on
+  Android/QuickJS, while fullscreen is a no-op stub on Android and only the
+  in-window overlay is used there. Box shadows are
   implemented on all three backends; Android draws them with a software falloff
   and falls back to an untransformed shadow when the element has a transform.
   The shared font engine (`Core/common/hollow_font.c`) and image decoding are

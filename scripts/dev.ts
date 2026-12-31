@@ -42,6 +42,7 @@ import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node
 import { pathToFileURL } from "node:url";
 import type { BunPlugin } from "bun";
 import type { HollowWindow, WindowOptions } from "../runtime/hollow";
+import { createDetachedWindowController } from "../runtime/window";
 
 // The Hollow framework (runtime/, Core/, this scripts/ folder) and the app
 // project being run. The `hollow` CLI runs against the current directory and
@@ -416,6 +417,7 @@ process.on("SIGTERM", () => shutdown(false));
 setLaunchHandler((rootFactory, options) => {
   pendingLaunch = { root: rootFactory, options };
   return Promise.resolve({
+    ...createDetachedWindowController(),
     close() {},
     requestRedraw() {},
     reload() {},

@@ -41,6 +41,25 @@ import { getDefaultFontStack, getDefaultFontWeight } from "./fonts";
 import { normalizeFontWeight } from "./layout";
 import { pollTrayEvents } from "./platform";
 import { registerFullscreenBackend } from "./fullscreen";
+import {
+  createWindowController,
+  getActiveWindowId,
+  getWindowBackend,
+  listWindowIds,
+  notifyWindowState,
+  registerWindowBackend,
+  releasePrimaryWindowSlot,
+  selectNativeWindow,
+  setActiveWindowId,
+  takePrimaryWindowSlot,
+  WINDOW_FLAG_FRAMELESS,
+  WINDOW_FLAG_POSITIONED,
+  WINDOW_FLAG_TOPMOST,
+  type WindowController,
+} from "./window";
+import { pollLifecycleEvents } from "./lifecycle";
+import { pollUrlEvents } from "./deeplinks";
+import { enableFileDrop, pollFileDropEvents } from "./dnd";
 import { updateCursor, cursorCode , computeCursor} from "./cursor";
 import {
   setViewport,
@@ -101,9 +120,30 @@ export interface WindowOptions {
    * diagnostics are recorded regardless; see the devtools API.
    */
   devtools?: boolean;
+  /** Window title (desktop window manager title bar). */
+  title?: string;
+  /** Initial outer top-left position in logical pixels (desktop). */
+  x?: number;
+  y?: number;
+  /** Centers the window on the primary display after creation. */
+  center?: boolean;
+  /** Minimum client size in logical pixels (0 clears the bound). */
+  minWidth?: number;
+  minHeight?: number;
+  /** Maximum client size in logical pixels (0 clears the bound). */
+  maxWidth?: number;
+  maxHeight?: number;
+  /** Starts the window maximized. */
+  maximized?: boolean;
+  /** Borderless window without the native title bar frame. */
+  frameless?: boolean;
+  /** Keeps the window above other application windows. */
+  alwaysOnTop?: boolean;
+  /** Enables operating-system file drag-and-drop on this window (see onFileDrop). */
+  fileDrop?: boolean;
 }
 
-export interface HollowWindow {
+export interface HollowWindow extends WindowController {
   close(): void;
   requestRedraw(): void;
   /**
@@ -493,9 +533,50 @@ export async function createWindow(
   const windowWidth = opts.width ?? 900;
   const windowHeight = opts.height ?? 600;
 
-  if (!native.hollow_create_window(windowWidth, windowHeight)) {
+  // Reset per-native window state (needed when a host swaps native libraries/tests).
+  if (getWindowBackend() !== native) registerWindowBackend(native);
+  let created = 0;
+  let windowId = 0;
+  const primary = takePrimaryWindowSlot();
+  if (primary) {
+    created = native.hollow_create_window(windowWidth, windowHeight);
+    if (created > 0) {
+      windowId = typeof native.hollow_window_get_id === "function" ? (native.hollow_window_get_id() || 0) : 0;
+      if (windowId <= 0) windowId = 1;
+    }
+  } else {
+    let flags = 0;
+    if (opts.frameless) flags |= WINDOW_FLAG_FRAMELESS;
+    if (opts.alwaysOnTop) flags |= WINDOW_FLAG_TOPMOST;
+    if (opts.x !== undefined || opts.y !== undefined) flags |= WINDOW_FLAG_POSITIONED;
+    created = native.hollow_create_window_ex?.(
+      windowWidth,
+      windowHeight,
+      opts.title ?? "",
+      Math.round(opts.x ?? 0),
+      Math.round(opts.y ?? 0),
+      flags
+    ) ?? 0;
+    if (created > 0) windowId = created;
+  }
+  if (!created) {
+    releasePrimaryWindowSlot();
     throw new Error("Failed to create Hollow window");
   }
+  registerWindowBackend(native);
+  setActiveWindowId(windowId);
+  selectNativeWindow(native, windowId);
+  const controller = createWindowController(native, windowId);
+  if (opts.title !== undefined) controller.setTitle(opts.title);
+  if (opts.center) controller.center();
+  if (opts.maxWidth !== undefined || opts.maxHeight !== undefined) {
+    controller.setMaxSize(Math.max(0, Math.round(opts.maxWidth ?? 0)), Math.max(0, Math.round(opts.maxHeight ?? 0)));
+  }
+  if (opts.minWidth !== undefined || opts.minHeight !== undefined) {
+    controller.setMinSize(Math.max(0, Math.round(opts.minWidth ?? 0)), Math.max(0, Math.round(opts.minHeight ?? 0)));
+  }
+  if (opts.maximized) controller.maximize();
+  if (opts.fileDrop) enableFileDrop(native, true);
   // Fullscreen state is shared with components through runtime/fullscreen.ts.
   registerFullscreenBackend(native);
 
@@ -547,6 +628,7 @@ export async function createWindow(
       setInspectorRenderTree(null);
       setViewport(ch, cw);
       setContentHeight(0);
+      selectNativeWindow(native, windowId);
       renderer.render(createErrorOverlayCommands(error, cw, ch), cw, ch);
       native.hollow_poll_events();
     } catch {
@@ -577,6 +659,8 @@ export async function createWindow(
   function renderFrame() {
     const frameStart = nowMs();
     const rendersBefore = getComponentRenderTotal();
+    // Native paint commands and queries belong to the selected window.
+    selectNativeWindow(native, windowId);
     // Publish the viewport before rendering so components can size fixed
     // fullscreen surfaces to the current window in the same frame.
     const [cw, ch] = getClientSize();
@@ -673,6 +757,7 @@ export async function createWindow(
   }
 
   function repaintOnly() {
+    selectNativeWindow(native, windowId);
     const [cw, ch] = getClientSize();
     renderer.render(buildFrameCommands(cw, ch), cw, ch);
     native.hollow_poll_events();
@@ -727,28 +812,55 @@ export async function createWindow(
   const refreshHz = native.hollow_get_refresh_rate?.() ?? 60;
   const activeTickMs = Math.max(4, Math.floor(1000 / Math.max(120, refreshHz)));
 
+  function cleanupRuntime() {
+    if (transitionFrameTimer !== null) {
+      host.clearTimeout(transitionFrameTimer);
+      transitionFrameTimer = null;
+    }
+    if (motionFrameTimer !== null) {
+      host.clearTimeout(motionFrameTimer);
+      motionFrameTimer = null;
+    }
+    setTransitionFrameScheduler(null);
+    setMotionFrameScheduler(null);
+    unsubscribeImages();
+    unsubscribeMotionPreferences();
+    resetTransitions();
+    resetMotion();
+  }
+
+  // Drops this window from the native list; the last window resets shared state.
+  function handleWindowRemoved() {
+    const remaining = listWindowIds().filter((id) => id !== windowId);
+    if (remaining.length === 0) {
+      setActiveWindowId(0);
+      registerWindowBackend(null);
+      registerFullscreenBackend(null);
+      return;
+    }
+    let nextActive = getActiveWindowId();
+    if (!nextActive || nextActive === windowId) nextActive = remaining[0];
+    setActiveWindowId(nextActive);
+    if (getWindowBackend()) {
+      selectNativeWindow(native, nextActive);
+      registerFullscreenBackend(native);
+    }
+  }
+
   const win: HollowWindow = {
+    ...controller,
     close() {
       if (closed) return;
       closed = true;
-      if (transitionFrameTimer !== null) {
-        host.clearTimeout(transitionFrameTimer);
-        transitionFrameTimer = null;
-      }
-      if (motionFrameTimer !== null) {
-        host.clearTimeout(motionFrameTimer);
-        motionFrameTimer = null;
-      }
-      setTransitionFrameScheduler(null);
-      setMotionFrameScheduler(null);
-      unsubscribeImages();
-      unsubscribeMotionPreferences();
-      resetTransitions();
-      resetMotion();
+      cleanupRuntime();
+      selectNativeWindow(native, windowId);
       native.hollow_close_window();
-      registerFullscreenBackend(null);
+      handleWindowRemoved();
     },
-    requestRedraw() { native.hollow_request_redraw(); },
+    requestRedraw() {
+      selectNativeWindow(native, windowId);
+      native.hollow_request_redraw();
+    },
     reload(nextRoot: () => any) {
       if (closed) return;
       currentRoot = nextRoot;
@@ -761,6 +873,7 @@ export async function createWindow(
       resetMotion();
       cursorDirty = true;
       renderApp();
+      selectNativeWindow(native, windowId);
       native.hollow_request_redraw();
     },
     reportError(error: unknown) {
@@ -774,9 +887,24 @@ export async function createWindow(
          const tick = () => {
   if (closed) return resolve();
 
+  selectNativeWindow(native, windowId);
   const alive = native.hollow_poll_events();
+  const activeBefore = getActiveWindowId();
+  runSafely(() => {
+    pollLifecycleEvents(native);
+    pollFileDropEvents(native);
+    pollUrlEvents(native);
+  });
+  if (getActiveWindowId() !== activeBefore) {
+    // Focus moved to another window: refresh the shared fullscreen state for it.
+    selectNativeWindow(native, getActiveWindowId());
+    registerFullscreenBackend(native);
+    selectNativeWindow(native, windowId);
+  }
   if (!alive) {
     closed = true;
+    cleanupRuntime();
+    handleWindowRemoved();
     return resolve();
   }
 
@@ -907,6 +1035,7 @@ if (hasScroll) {
   cursorDirty = true;
 }
   if (resized) {
+    notifyWindowState();
     scheduleRender();
     needsRepaint = false;
   }
@@ -944,6 +1073,20 @@ if (hasScroll) {
   return win;
 }
  
+/**
+ * Creates an additional window and starts its event loop (multi-window apps
+ * call this for every extra window; each window keeps its own component tree
+ * and state). Returns the HollowWindow handle with its native window id.
+ */
+export async function openWindow(
+  root: () => any,
+  options: WindowOptions = {}
+): Promise<HollowWindow> {
+  const app = await createWindow(root, options);
+  void app.run();
+  return app;
+}
+
 /** Creates and starts a Hollow application window. */
 export async function launchApp(
   root: () => any,

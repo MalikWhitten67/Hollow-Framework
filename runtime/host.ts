@@ -29,6 +29,35 @@ export interface HollowNative {
   hollow_create_window(width: number, height: number): number;
   hollow_poll_events(): number;
   hollow_close_window(): void;
+  hollow_create_window_ex(width: number, height: number, title: string, x: number, y: number, flags: number): number;
+  hollow_window_select(id: number): number;
+  hollow_window_get_id(): number;
+  hollow_window_list(capacity: number): number[];
+  hollow_window_set_title(title: string): void;
+  hollow_window_get_title(): string;
+  hollow_window_set_size(width: number, height: number): void;
+  hollow_window_get_size(): { width: number; height: number };
+  hollow_window_set_position(x: number, y: number): void;
+  hollow_window_get_position(): { x: number; y: number };
+  hollow_window_center(): void;
+  hollow_window_set_min_size(width: number, height: number): void;
+  hollow_window_set_max_size(width: number, height: number): void;
+  hollow_window_maximize(): void;
+  hollow_window_unmaximize(): void;
+  hollow_window_minimize(): void;
+  hollow_window_restore(): void;
+  hollow_window_is_maximized(): number;
+  hollow_window_is_minimized(): number;
+  hollow_poll_lifecycle_event(): number;
+  hollow_enable_file_drop(enabled: number): void;
+  hollow_drop_event_count(): number;
+  hollow_drop_file_count(): number;
+  hollow_get_drop_file(index: number): string | null;
+  hollow_get_drop_position(): { x: number; y: number };
+  hollow_drop_event_pop(): void;
+  hollow_poll_url(): string | null;
+  hollow_clipboard_get_image(): { width: number; height: number; rgba: Uint8Array } | null;
+  hollow_clipboard_set_image(width: number, height: number, rgba: Uint8Array): number;
   hollow_set_fullscreen(fullscreen: number): number;
   hollow_is_fullscreen(): number;
   hollow_get_client_width(): number;
@@ -209,6 +238,12 @@ export interface HollowHost {
   reducedMotion?: boolean;
   /** System animation speed multiplier (0 = off, 1 = normal, 0.5 = half speed; default 1). */
   animationScale?: number;
+  /** Deep-link URLs the app was launched with (command line arguments, intent data, ...). */
+  launchUrls?: string[];
+  /** Registers a URL scheme (for example "myapp" for myapp://...) with the operating system. */
+  registerUrlScheme?(scheme: string): boolean | Promise<boolean>;
+  /** Removes a previously registered URL scheme. */
+  unregisterUrlScheme?(scheme: string): boolean | Promise<boolean>;
 }
 
 let currentHost: HollowHost | null = null;

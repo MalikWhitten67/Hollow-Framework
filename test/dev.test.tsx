@@ -4,6 +4,7 @@ import { setMeasureFn } from "../runtime/measure";
 import { setRenderScheduler, useEffect, useState } from "../runtime/hooks";
 import { resetComponentInstances } from "../runtime/component";
 import { createWindow, launchApp, setLaunchHandler, type HollowWindow } from "../runtime/hollow";
+import { createDetachedWindowController } from "../runtime/window";
 import { resetHostRefs } from "../runtime/refs";
 import { resetScrollContainers, setContentHeight, setScrollY, setViewport } from "../runtime/scroll";
 import { ERROR_OVERLAY_TITLE } from "../runtime/error-overlay";
@@ -158,6 +159,7 @@ describe("dev mode hot reload", () => {
   test("setLaunchHandler intercepts launchApp until cleared", async () => {
     const seen: Array<{ root: () => unknown; options: unknown }> = [];
     const fakeWindow: HollowWindow = {
+      ...createDetachedWindowController(),
       close() {},
       requestRedraw() {},
       reload() {},

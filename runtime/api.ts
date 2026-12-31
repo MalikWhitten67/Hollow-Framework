@@ -1,4 +1,4 @@
-export { createWindow, createWindow as createApp, launchApp } from "./hollow";
+export { createWindow, createWindow as createApp, openWindow, launchApp } from "./hollow";
 export type { WindowOptions, HollowWindow } from "./hollow";
 export { pickNativeFolder } from "./native";
 export {
@@ -364,3 +364,97 @@ export type {
   HollowTextInputEvent,
   HollowInputEvent,
 } from "./keyboard";
+
+// Multiple windows and window controls (title, bounds, center, min/max, maximize/minimize)
+export {
+  listWindows,
+  listWindowIds,
+  getWindowState,
+  getActiveWindowId,
+  selectWindow,
+  useWindowState,
+  subscribeWindowState,
+  setWindowTitle,
+  getWindowTitle,
+  setWindowSize,
+  getWindowSize,
+  setWindowPosition,
+  getWindowPosition,
+  centerWindow,
+  setMinWindowSize,
+  setMaxWindowSize,
+  maximizeWindow,
+  unmaximizeWindow,
+  minimizeWindow,
+  restoreWindow,
+  isWindowMaximized,
+  isWindowMinimized,
+  WINDOW_FLAG_FRAMELESS,
+  WINDOW_FLAG_TOPMOST,
+  WINDOW_FLAG_POSITIONED,
+} from "./window";
+export type {
+  WindowState,
+  WindowSize,
+  WindowPosition,
+  WindowBounds,
+  WindowController,
+} from "./window";
+
+// App lifecycle events (focus/blur, background/foreground, quit)
+export {
+  onAppLifecycle,
+  pollLifecycleEvents,
+  dispatchLifecycleEvent,
+  getAppState,
+  subscribeAppState,
+  useAppState,
+  useAppActive,
+  resetLifecycleState,
+  parseLifecycleCode,
+  LIFECYCLE_FOCUS,
+  LIFECYCLE_BLUR,
+  LIFECYCLE_BACKGROUND,
+  LIFECYCLE_FOREGROUND,
+  LIFECYCLE_QUIT,
+} from "./lifecycle";
+export type {
+  AppLifecycleEvent,
+  AppLifecycleEventType,
+  AppLifecycleState,
+  AppLifecycleStateName,
+  AppLifecycleListener,
+} from "./lifecycle";
+
+// Deep links and URL scheme handling
+export {
+  parseDeepLink,
+  isDeepLinkUrl,
+  findLaunchUrl,
+  getLaunchUrls,
+  getInitialUrl,
+  consumeInitialUrl,
+  onOpenUrl,
+  pollUrlEvents,
+  dispatchOpenUrl,
+  registerUrlScheme,
+  unregisterUrlScheme,
+  normalizeUrlScheme,
+  resetDeepLinkState,
+} from "./deeplinks";
+export type { ParsedDeepLink, UrlListener } from "./deeplinks";
+
+// Drag-and-drop files and clipboard images
+export {
+  onFileDrop,
+  pollFileDropEvents,
+  enableFileDrop,
+  isFileDropEnabled,
+  readClipboardImage,
+  writeClipboardImage,
+  readNativeClipboardImage,
+  clipboardImageFromRgba,
+  rgbaToPng,
+  resetFileDropState,
+} from "./dnd";
+export type { FileDropEvent, FileDropListener, ClipboardImage } from "./dnd";

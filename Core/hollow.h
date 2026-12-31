@@ -252,6 +252,82 @@ HOLLOW_EXPORT int   hollow_get_scroll_y(void);
 
 HOLLOW_EXPORT void  hollow_set_cursor(int type);
 
+/* App lifecycle events returned by hollow_poll_lifecycle_event():
+   the low byte is the event code and the upper bits are the window id.
+   1 = focus, 2 = blur, 3 = background (minimized), 4 = foreground
+   (restored/activated), 5 = quit. */
+#define HOLLOW_LIFECYCLE_FOCUS       1
+#define HOLLOW_LIFECYCLE_BLUR        2
+#define HOLLOW_LIFECYCLE_BACKGROUND  3
+#define HOLLOW_LIFECYCLE_FOREGROUND  4
+#define HOLLOW_LIFECYCLE_QUIT        5
+
+/* Window creation flags for hollow_create_window_ex(). */
+#define HOLLOW_WINDOW_FRAMELESS  1
+#define HOLLOW_WINDOW_TOPMOST    2
+#define HOLLOW_WINDOW_POSITIONED 4
+
+/* Multiple windows. hollow_create_window() keeps creating window id 1 when
+   none is open; hollow_create_window_ex() creates an additional window with
+   a title, optional initial position and flags and returns its id (0 on
+   failure). hollow_window_select() makes that window the active one for the
+   window-control calls, hollow_poll_events(), drawing and input queries. */
+HOLLOW_EXPORT int   hollow_create_window_ex(int width, int height, const char *title, int x, int y, int flags);
+HOLLOW_EXPORT int   hollow_window_select(int id);
+HOLLOW_EXPORT int   hollow_window_get_id(void);
+HOLLOW_EXPORT int   hollow_window_list(int *ids, int capacity);
+
+/* Window controls for the selected window (logical px). Sizes are client
+   sizes; positions are outer-frame top-left coordinates. min/max sizes of 0
+   clear the constraint. */
+HOLLOW_EXPORT void  hollow_window_set_title(const char *title);
+/* Returns the required buffer size including the NUL terminator. */
+HOLLOW_EXPORT int   hollow_window_get_title(char *buffer, int capacity);
+HOLLOW_EXPORT void  hollow_window_set_size(int width, int height);
+HOLLOW_EXPORT void  hollow_window_get_size(int *width, int *height);
+HOLLOW_EXPORT void  hollow_window_set_position(int x, int y);
+HOLLOW_EXPORT void  hollow_window_get_position(int *x, int *y);
+HOLLOW_EXPORT void  hollow_window_center(void);
+HOLLOW_EXPORT void  hollow_window_set_min_size(int width, int height);
+HOLLOW_EXPORT void  hollow_window_set_max_size(int width, int height);
+HOLLOW_EXPORT void  hollow_window_maximize(void);
+HOLLOW_EXPORT void  hollow_window_unmaximize(void);
+HOLLOW_EXPORT void  hollow_window_minimize(void);
+HOLLOW_EXPORT void  hollow_window_restore(void);
+HOLLOW_EXPORT int   hollow_window_is_maximized(void);
+HOLLOW_EXPORT int   hollow_window_is_minimized(void);
+
+/* App lifecycle events (focus/blur, background/foreground, quit). Returns 0
+   when no event is pending, otherwise (window_id << 8) | HOLLOW_LIFECYCLE_*. */
+HOLLOW_EXPORT int   hollow_poll_lifecycle_event(void);
+
+/* Drag-and-drop files. hollow_enable_file_drop() enables drops on the
+   selected window; dropped batches are drained with the queue functions
+   below (hollow_drop_event_count > 0, hollow_drop_file_count, then
+   hollow_get_drop_file(i, ...) for each path, hollow_drop_event_pop()). */
+HOLLOW_EXPORT void  hollow_enable_file_drop(int enabled);
+HOLLOW_EXPORT int   hollow_drop_event_count(void);
+HOLLOW_EXPORT int   hollow_drop_file_count(void);
+/* Copies the UTF-8 path at index into buffer (NUL-terminated) and returns
+   its byte length, or -1 when out of range. */
+HOLLOW_EXPORT int   hollow_get_drop_file(int index, char *buffer, int capacity);
+HOLLOW_EXPORT void  hollow_get_drop_position(int *x, int *y);
+HOLLOW_EXPORT void  hollow_drop_event_pop(void);
+
+/* Deep links: returns the next queued URL (NUL-terminated) into buffer and
+   pops it, or 0 when empty. With buffer == NULL or a short buffer it returns
+   the required size including the NUL without popping. */
+HOLLOW_EXPORT int   hollow_poll_url(char *buffer, int capacity);
+
+/* Clipboard images (RGBA, 8 bits per channel, top-down). w/h must point to
+   valid ints. With a NULL/short buffer hollow_clipboard_get_image() returns
+   the required byte count (width * height * 4) without writing pixels;
+   otherwise it copies the pixels and returns the byte count, or 0 when the
+   clipboard holds no image. hollow_clipboard_set_image() returns 1 on
+   success. */
+HOLLOW_EXPORT int   hollow_clipboard_get_image(int *width, int *height, char *buffer, int capacity);
+HOLLOW_EXPORT int   hollow_clipboard_set_image(int width, int height, const void *rgba);
+
 #ifdef __cplusplus
 }
 #endif

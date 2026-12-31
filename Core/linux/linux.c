@@ -68,6 +68,26 @@ static Atom clipboard_text_plain_atom = None;
 static Atom clipboard_text_plain_utf8_atom = None;
 static char *clipboard_owned = NULL;
 static size_t clipboard_owned_len = 0;
+static Atom clipboard_image_png_atom = None;
+static unsigned char *clipboard_owned_image = NULL;
+static int clipboard_owned_image_len = 0;
+
+/* XDND drag-and-drop state (active drag session). */
+static Atom xdnd_aware_atom = None;
+static Atom xdnd_enter_atom = None;
+static Atom xdnd_position_atom = None;
+static Atom xdnd_status_atom = None;
+static Atom xdnd_drop_atom = None;
+static Atom xdnd_finished_atom = None;
+static Atom xdnd_leave_atom = None;
+static Atom xdnd_selection_atom = None;
+static Atom xdnd_type_list_atom = None;
+static Atom uri_list_atom = None;
+static Atom xdnd_action_copy_atom = None;
+static Window xdnd_source = 0;
+static Window xdnd_target_window = 0;
+static int xdnd_pending_x = 0;
+static int xdnd_pending_y = 0;
 
 /* ---------------------------------------------------------
    Forward declarations
@@ -79,6 +99,12 @@ static void create_cursors(void);
 static void destroy_cursors(void);
 static void process_event(XEvent *ev);
 static void clipboard_handle_event(XEvent *ev);
+static void clipboard_intern_atoms(void);
+static Window clipboard_owner_window(void);
+static int clipboard_wait_notify(Window requestor, Atom selection, XEvent *out, int timeout_ms);
+static void xdnd_intern_atoms(void);
+static void xdnd_reset_atoms(void);
+static int handle_xdnd_client_message(XEvent *ev);
 static void render_frame(void);
 
 /* Implemented in linux_media.c (included at the end of this file). */
@@ -91,6 +117,175 @@ static void hollow_linux_media_tick(void);
 
 static int spx(int logical) {
     return (int)(logical * hollow_platform_get_dpi_scale() + 0.5f);
+}
+
+/* ---------------------------------------------------------
+   Multiple windows and per-window state
+--------------------------------------------------------- */
+
+#define HOLLOW_MAX_WINDOWS 16
+
+typedef struct HollowLinuxWindow {
+    Window window;
+    XIC xic;
+    int id;
+    char *title;
+    int min_w, min_h;            /* logical px, 0 = unset */
+    int max_w, max_h;
+    HollowCommand *saved_cmds;
+    int saved_cmd_count;
+    int drop_enabled;
+    int pending_resize;
+    int mapped;
+    int minimized;
+    int maximized;
+    int fullscreen;
+} HollowLinuxWindow;
+
+static HollowLinuxWindow win_records[HOLLOW_MAX_WINDOWS];
+static int win_count = 0;
+static int win_active = -1;
+static int win_next_id = 0;
+
+static HollowLinuxWindow *active_linux_record(void) {
+    if (win_active < 0 || win_active >= win_count) return NULL;
+    return &win_records[win_active];
+}
+
+static int find_linux_window_index(Window w) {
+    if (!w) return -1;
+    for (int i = 0; i < win_count; i++)
+        if (win_records[i].window == w) return i;
+    return -1;
+}
+
+static int find_linux_window_id_index(int id) {
+    for (int i = 0; i < win_count; i++)
+        if (win_records[i].id == id) return i;
+    return -1;
+}
+
+static void save_linux_window_state(void) {
+    if (win_active < 0 || win_active >= win_count) return;
+    HollowLinuxWindow *cur = &win_records[win_active];
+    free(cur->saved_cmds);
+    cur->saved_cmds = hollow_cmd_save(&cur->saved_cmd_count);
+    cur->fullscreen = fullscreen_active;
+}
+
+static void load_linux_window_state(int index) {
+    if (index >= 0 && index < win_count) {
+        HollowLinuxWindow *next = &win_records[index];
+        win_active = index;
+        window = next->window;
+        xic = next->xic;
+        running = 1;
+        fullscreen_active = next->fullscreen;
+        hollow_cmd_restore(next->saved_cmds, next->saved_cmd_count);
+        free(next->saved_cmds);
+        next->saved_cmds = NULL;
+        next->saved_cmd_count = 0;
+        destroy_cairo();
+        if (next->pending_resize) {
+            next->pending_resize = 0;
+            hollow_platform_push_resize();
+        }
+    } else {
+        win_active = -1;
+        window = 0;
+        xic = NULL;
+        running = 0;
+        fullscreen_active = 0;
+        hollow_cmd_restore(NULL, 0);
+        destroy_cairo();
+    }
+}
+
+static void switch_linux_active_window(int index) {
+    if (index == win_active) return;
+    save_linux_window_state();
+    load_linux_window_state(index);
+}
+
+static void linux_release_shared(void);
+
+static void remove_linux_window_record(Window w) {
+    int idx = find_linux_window_index(w);
+    if (idx < 0) return;
+    int was_active = (idx == win_active);
+    int id = win_records[idx].id;
+    hollow_platform_push_lifecycle(HOLLOW_LIFECYCLE_QUIT, id);
+    if (win_records[idx].xic) {
+        XDestroyIC(win_records[idx].xic);
+        win_records[idx].xic = NULL;
+    }
+    free(win_records[idx].saved_cmds);
+    win_records[idx].saved_cmds = NULL;
+    free(win_records[idx].title);
+    win_records[idx].title = NULL;
+    if (display && w) XDestroyWindow(display, w);
+    for (int i = idx; i < win_count - 1; i++) win_records[i] = win_records[i + 1];
+    win_count--;
+    memset(&win_records[win_count], 0, sizeof(HollowLinuxWindow));
+    if (was_active) {
+        win_active = -1;
+        window = 0;
+        xic = NULL;
+        running = 0;
+        fullscreen_active = 0;
+        if (win_count > 0) {
+            load_linux_window_state(0);
+        } else {
+            hollow_cmd_restore(NULL, 0);
+            win_next_id = 0;
+            linux_release_shared();
+        }
+    } else if (win_active > idx) {
+        win_active--;
+    }
+}
+
+static void linux_release_shared(void) {
+    destroy_cairo();
+    destroy_cursors();
+    if (display && clipboard_window) {
+        XDestroyWindow(display, clipboard_window);
+        clipboard_window = 0;
+    }
+    free(clipboard_owned);
+    clipboard_owned = NULL;
+    clipboard_owned_len = 0;
+    free(clipboard_owned_image);
+    clipboard_owned_image = NULL;
+    clipboard_owned_image_len = 0;
+    if (xim) {
+        XCloseIM(xim);
+        xim = NULL;
+    }
+    xic = NULL;
+    window = 0;
+    running = 0;
+    fullscreen_active = 0;
+    memset(key_down, 0, sizeof(key_down));
+    if (display) {
+        XSync(display, False);
+        XCloseDisplay(display);
+        display = NULL;
+    }
+    wm_delete_window = None;
+    clipboard_atom = None;
+    clipboard_targets_atom = None;
+    clipboard_utf8_atom = None;
+    clipboard_text_atom = None;
+    clipboard_text_plain_atom = None;
+    clipboard_text_plain_utf8_atom = None;
+    clipboard_image_png_atom = None;
+    gc = NULL;
+    xdnd_reset_atoms();
+    xdnd_source = 0;
+    xdnd_target_window = 0;
+    xdnd_pending_x = 0;
+    xdnd_pending_y = 0;
 }
 
 /* ---------------------------------------------------------
@@ -612,10 +807,14 @@ static void handle_key_event(XEvent *ev, int pressed) {
     KeySym keysym = NoSymbol;
     int length = 0;
 
+    XIC event_xic = xic;
+    int win_idx = find_linux_window_index(key->window);
+    if (win_idx >= 0) event_xic = win_records[win_idx].xic;
+
     buffer[0] = '\0';
-    if (xic) {
+    if (event_xic) {
         Status status = XLookupNone;
-        length = Xutf8LookupString(xic, key, buffer, (int)sizeof(buffer) - 1, &keysym, &status);
+        length = Xutf8LookupString(event_xic, key, buffer, (int)sizeof(buffer) - 1, &keysym, &status);
         if (status != XLookupChars && status != XLookupBoth) length = 0;
     } else {
         length = XLookupString(key, buffer, (int)sizeof(buffer) - 1, &keysym, NULL);
@@ -650,6 +849,264 @@ static void handle_key_event(XEvent *ev, int pressed) {
     }
 }
 
+/* ---------------------------------------------------------
+   XDND drag-and-drop (text/uri-list)
+--------------------------------------------------------- */
+
+static void xdnd_reset_atoms(void) {
+    xdnd_aware_atom = None;
+    xdnd_enter_atom = None;
+    xdnd_position_atom = None;
+    xdnd_status_atom = None;
+    xdnd_drop_atom = None;
+    xdnd_finished_atom = None;
+    xdnd_leave_atom = None;
+    xdnd_selection_atom = None;
+    xdnd_type_list_atom = None;
+    uri_list_atom = None;
+    xdnd_action_copy_atom = None;
+}
+
+static void xdnd_intern_atoms(void) {
+    if (!display || xdnd_aware_atom != None) return;
+    xdnd_aware_atom = XInternAtom(display, "XdndAware", False);
+    xdnd_enter_atom = XInternAtom(display, "XdndEnter", False);
+    xdnd_position_atom = XInternAtom(display, "XdndPosition", False);
+    xdnd_status_atom = XInternAtom(display, "XdndStatus", False);
+    xdnd_drop_atom = XInternAtom(display, "XdndDrop", False);
+    xdnd_finished_atom = XInternAtom(display, "XdndFinished", False);
+    xdnd_leave_atom = XInternAtom(display, "XdndLeave", False);
+    xdnd_selection_atom = XInternAtom(display, "XdndSelection", False);
+    xdnd_type_list_atom = XInternAtom(display, "XdndTypeList", False);
+    uri_list_atom = XInternAtom(display, "text/uri-list", False);
+    xdnd_action_copy_atom = XInternAtom(display, "XdndActionCopy", False);
+}
+
+static void xdnd_send_status(Window target, Window source, int accepted) {
+    if (!display || !source || xdnd_status_atom == None) return;
+    XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = source;
+    ev.xclient.message_type = xdnd_status_atom;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = (long)target;
+    ev.xclient.data.l[1] = accepted ? 1L : 0L;
+    ev.xclient.data.l[2] = 0;
+    ev.xclient.data.l[3] = 0;
+    ev.xclient.data.l[4] = accepted ? (long)xdnd_action_copy_atom : 0L;
+    XSendEvent(display, source, False, NoEventMask, &ev);
+    XFlush(display);
+}
+
+static void xdnd_send_finished(Window target, Window source, int accepted) {
+    if (!display || !source || xdnd_finished_atom == None) return;
+    XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = source;
+    ev.xclient.message_type = xdnd_finished_atom;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = (long)target;
+    ev.xclient.data.l[1] = accepted ? 1L : 0L;
+    ev.xclient.data.l[2] = accepted ? (long)xdnd_action_copy_atom : 0L;
+    XSendEvent(display, source, False, NoEventMask, &ev);
+    XFlush(display);
+}
+
+static int xdnd_source_has_uri_list(Window source, long l1, long l2) {
+    if (uri_list_atom == None) return 0;
+    if (l1 & 1) {
+        Atom actual_type = None;
+        int actual_format = 0;
+        unsigned long nitems = 0, remaining = 0;
+        unsigned char *data = NULL;
+        int found = 0;
+        if (XGetWindowProperty(display, source, xdnd_type_list_atom, 0, 64, False, XA_ATOM,
+                               &actual_type, &actual_format, &nitems, &remaining,
+                               &data) == Success && data) {
+            if (actual_format == 32) {
+                Atom *atoms = (Atom *)data;
+                for (unsigned long i = 0; i < nitems; i++)
+                    if (atoms[i] == uri_list_atom) { found = 1; break; }
+            }
+            XFree(data);
+        }
+        return found;
+    }
+    return l2 == (long)uri_list_atom;
+}
+
+static int uri_hex_digit(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Converts a file:// URI into a percent-decoded path (UTF-8 bytes). */
+static char *uri_to_path(const char *uri) {
+    if (!uri) return NULL;
+    if (strncmp(uri, "file://", 7) != 0) return NULL;
+    const char *p = uri + 7;
+    if (*p != '/') {
+        const char *slash = strchr(p, '/');
+        if (!slash) return NULL;
+        p = slash;
+    }
+    size_t len = strlen(p);
+    char *out = (char *)malloc(len + 1);
+    if (!out) return NULL;
+    size_t j = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (p[i] == '%' && i + 2 < len) {
+            int hi = uri_hex_digit((unsigned char)p[i + 1]);
+            int lo = uri_hex_digit((unsigned char)p[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out[j++] = (char)((hi << 4) | lo);
+                i += 2;
+                continue;
+            }
+        }
+        out[j++] = p[i];
+    }
+    out[j] = '\0';
+    return out;
+}
+
+static void xdnd_handle_drop(Window target, Window source, long drop_time) {
+    if (!display || !source || uri_list_atom == None || xdnd_selection_atom == None) return;
+    Window requestor = clipboard_owner_window();
+    if (!requestor) return;
+
+    Atom property = XInternAtom(display, "HOLLOW_XDND", False);
+    XDeleteProperty(display, requestor, property);
+    XConvertSelection(display, xdnd_selection_atom, uri_list_atom, property,
+                      requestor, (Time)drop_time);
+    XFlush(display);
+
+    int accepted = 0;
+    XEvent notify;
+    if (clipboard_wait_notify(requestor, xdnd_selection_atom, &notify, 1500) &&
+        notify.xselection.property != None) {
+        Atom actual_type = None;
+        int actual_format = 0;
+        unsigned long nitems = 0, bytes_after = 0;
+        unsigned char *data = NULL;
+        if (XGetWindowProperty(display, requestor, property, 0,
+                               (long)(4 * 1024 * 1024 / 4), True, AnyPropertyType,
+                               &actual_type, &actual_format, &nitems, &bytes_after,
+                               &data) == Success && data) {
+            if (actual_format == 8 && nitems > 0) {
+                char *text = (char *)malloc((size_t)nitems + 1);
+                if (text) {
+                    memcpy(text, data, (size_t)nitems);
+                    text[nitems] = '\0';
+                    const char *paths[256];
+                    char *owned[256];
+                    int count = 0;
+                    char *line = text;
+                    while (*line && count < 256) {
+                        char *next = line;
+                        while (*next && *next != '\n' && *next != '\r') next++;
+                        char saved = *next;
+                        *next = '\0';
+                        if (*line && line[0] != '#') {
+                            char *decoded = uri_to_path(line);
+                            if (decoded) {
+                                owned[count] = decoded;
+                                paths[count] = decoded;
+                                count++;
+                            }
+                        }
+                        if (!saved) break;
+                        line = next + 1;
+                        if (saved == '\r' && *line == '\n') line++;
+                    }
+                    if (count > 0) {
+                        hollow_platform_push_drop(paths, count, xdnd_pending_x, xdnd_pending_y);
+                        accepted = 1;
+                    }
+                    for (int i = 0; i < count; i++) free(owned[i]);
+                    free(text);
+                }
+            }
+            XFree(data);
+        }
+    }
+
+    xdnd_send_finished(target, source, accepted);
+}
+
+static int handle_xdnd_client_message(XEvent *ev) {
+    if (!display || ev->type != ClientMessage) return 0;
+    if (xdnd_enter_atom == None) return 0;
+    Atom msg = ev->xclient.message_type;
+    if (msg != xdnd_enter_atom && msg != xdnd_position_atom && msg != xdnd_drop_atom &&
+        msg != xdnd_status_atom && msg != xdnd_finished_atom && msg != xdnd_leave_atom)
+        return 0;
+
+    Window target = ev->xclient.window;
+    int idx = find_linux_window_index(target);
+    HollowLinuxWindow *rec = idx >= 0 ? &win_records[idx] : NULL;
+
+    if (msg == xdnd_enter_atom) {
+        Window source = (Window)ev->xclient.data.l[0];
+        if (!rec || !rec->drop_enabled ||
+            !xdnd_source_has_uri_list(source, (long)ev->xclient.data.l[1], (long)ev->xclient.data.l[2])) {
+            xdnd_source = 0;
+            xdnd_target_window = 0;
+        } else {
+            xdnd_source = source;
+            xdnd_target_window = target;
+        }
+        return 1;
+    }
+
+    if (msg == xdnd_position_atom) {
+        Window source = (Window)ev->xclient.data.l[0];
+        long pos = (long)ev->xclient.data.l[2];
+        int root_x = (int)((pos >> 16) & 0xFFFF);
+        int root_y = (int)(pos & 0xFFFF);
+        if (root_x & 0x8000) root_x -= 0x10000;
+        if (root_y & 0x8000) root_y -= 0x10000;
+        Window root = RootWindow(display, screen);
+        Window child = 0;
+        int lx = 0, ly = 0;
+        if (!XTranslateCoordinates(display, root, target, root_x, root_y, &lx, &ly, &child)) {
+            lx = root_x;
+            ly = root_y;
+        }
+        float scale = hollow_platform_get_dpi_scale();
+        if (scale <= 0.0f) scale = 1.0f;
+        xdnd_pending_x = (int)(lx / scale + 0.5f);
+        xdnd_pending_y = (int)(ly / scale + 0.5f);
+        int accept = rec && rec->drop_enabled && xdnd_source == source && xdnd_target_window == target;
+        xdnd_send_status(target, source, accept);
+        return 1;
+    }
+
+    if (msg == xdnd_drop_atom) {
+        Window source = (Window)ev->xclient.data.l[0];
+        if (rec && rec->drop_enabled && xdnd_source == source && xdnd_target_window == target) {
+            xdnd_handle_drop(target, source, (long)ev->xclient.data.l[2]);
+        } else {
+            xdnd_send_finished(target, source, 0);
+        }
+        xdnd_source = 0;
+        xdnd_target_window = 0;
+        return 1;
+    }
+
+    if (msg == xdnd_leave_atom) {
+        xdnd_source = 0;
+        xdnd_target_window = 0;
+        return 1;
+    }
+
+    return 1;
+}
+
 static void process_event(XEvent *ev) {
     switch (ev->type) {
 
@@ -666,19 +1123,69 @@ static void process_event(XEvent *ev) {
             clipboard_handle_event(ev);
             break;
 
-        case FocusIn:
-            if (xic) XSetICFocus(xic);
+        case FocusIn: {
+            int idx = find_linux_window_index(ev->xfocus.window);
+            if (idx >= 0) {
+                XIC target_xic = win_records[idx].xic;
+                if (target_xic) XSetICFocus(target_xic);
+                hollow_platform_push_lifecycle(HOLLOW_LIFECYCLE_FOCUS, win_records[idx].id);
+            } else if (xic) {
+                XSetICFocus(xic);
+            }
             break;
+        }
 
-        case FocusOut:
-            if (xic) XUnsetICFocus(xic);
+        case FocusOut: {
+            int idx = find_linux_window_index(ev->xfocus.window);
+            if (idx >= 0) {
+                if (win_records[idx].xic) XUnsetICFocus(win_records[idx].xic);
+                hollow_platform_push_lifecycle(HOLLOW_LIFECYCLE_BLUR, win_records[idx].id);
+            } else if (xic) {
+                XUnsetICFocus(xic);
+            }
             memset(key_down, 0, sizeof(key_down));
             break;
+        }
+
+        case MapNotify: {
+            int idx = find_linux_window_index(ev->xmap.window);
+            if (idx >= 0) {
+                HollowLinuxWindow *rec = &win_records[idx];
+                if (!rec->mapped) {
+                    rec->mapped = 1;
+                    if (rec->minimized) {
+                        rec->minimized = 0;
+                        hollow_platform_push_lifecycle(HOLLOW_LIFECYCLE_FOREGROUND, rec->id);
+                    }
+                }
+            }
+            break;
+        }
+
+        case UnmapNotify: {
+            int idx = find_linux_window_index(ev->xunmap.window);
+            if (idx >= 0) {
+                HollowLinuxWindow *rec = &win_records[idx];
+                if (rec->mapped) {
+                    rec->mapped = 0;
+                    if (!rec->minimized) {
+                        rec->minimized = 1;
+                        hollow_platform_push_lifecycle(HOLLOW_LIFECYCLE_BACKGROUND, rec->id);
+                    }
+                }
+            }
+            break;
+        }
 
         case Expose:
             break;
 
         case ConfigureNotify: {
+            int idx = find_linux_window_index(ev->xconfigure.window);
+            if (idx >= 0 && idx != win_active) {
+                win_records[idx].pending_resize = 1;
+                break;
+            }
             int w = ev->xconfigure.width;
             int h = ev->xconfigure.height;
 
@@ -709,14 +1216,19 @@ static void process_event(XEvent *ev) {
             break;
 
         case ClientMessage:
+            if (handle_xdnd_client_message(ev)) break;
             if ((Atom)ev->xclient.data.l[0] == wm_delete_window) {
-                running = 0;
+                int idx = find_linux_window_index(ev->xclient.window);
+                if (idx >= 0) remove_linux_window_record(ev->xclient.window);
+                else running = 0;
             }
             break;
 
-        case DestroyNotify:
-            running = 0;
+        case DestroyNotify: {
+            int idx = find_linux_window_index(ev->xdestroywindow.window);
+            if (idx >= 0) remove_linux_window_record(ev->xdestroywindow.window);
             break;
+        }
 
         default:
             break;
@@ -909,42 +1421,169 @@ static void render_frame(void) {
    Window creation
 --------------------------------------------------------- */
 
-HOLLOW_EXPORT int hollow_create_window(int width, int height) {
-    if (window) return 0;
-
-    XInitThreads();
-    setlocale(LC_CTYPE, "");
-
-    display = XOpenDisplay(NULL);
-    if (!display) {
-        fprintf(stderr, "Hollow: cannot open X display\n");
-        return 0;
+static int ensure_x_display(void) {
+    static int xthreads_ready = 0;
+    if (!xthreads_ready) {
+        XInitThreads();
+        xthreads_ready = 1;
     }
+    setlocale(LC_CTYPE, "");
+    if (!display) {
+        display = XOpenDisplay(NULL);
+        if (!display) {
+            fprintf(stderr, "Hollow: cannot open X display\n");
+            return 0;
+        }
+        screen = DefaultScreen(display);
+        create_cursors();
+        wm_delete_window = XInternAtom(display, "WM_DELETE_WINDOW", False);
+        /* Input method for composed/Unicode text plus detectable auto-repeat, so a
+           held key arrives as repeated KeyPress events instead of release/press pairs. */
+        xim = XOpenIM(display, NULL, NULL, NULL);
+        XkbSetDetectableAutoRepeat(display, True, NULL);
+        clipboard_intern_atoms();
+        xdnd_intern_atoms();
+        gc = DefaultGC(display, screen);
+    }
+    return 1;
+}
 
-    screen = DefaultScreen(display);
+static XIC create_window_xic(Window w) {
+    if (!display || !xim || !w) return NULL;
+    return XCreateIC(
+        xim,
+        XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
+        XNClientWindow, w,
+        XNFocusWindow, w,
+        NULL
+    );
+}
+
+static void apply_xwindow_title(Window w, const char *title) {
+    if (!display || !w) return;
+    const char *t = title && title[0] ? title : "Project Hollow";
+    XStoreName(display, w, t);
+    Atom net_wm_name = XInternAtom(display, "_NET_WM_NAME", False);
+    if (net_wm_name != None && clipboard_utf8_atom != None) {
+        XChangeProperty(display, w, net_wm_name, clipboard_utf8_atom, 8, PropModeReplace,
+                        (const unsigned char *)t, (int)strlen(t));
+    }
+}
+
+static void apply_xwindow_frameless(Window w, int frameless) {
+    if (!display || !w) return;
+    Atom motif = XInternAtom(display, "_MOTIF_WM_HINTS", False);
+    if (motif == None) return;
+    unsigned long hints[5];
+    memset(hints, 0, sizeof(hints));
+    hints[0] = 2; /* MWM_HINTS_DECORATIONS */
+    hints[2] = frameless ? 0 : 1;
+    XChangeProperty(display, w, motif, motif, 32, PropModeReplace,
+                    (unsigned char *)hints, 5);
+}
+
+static void apply_xwindow_topmost(Window w, int topmost) {
+    if (!display || !w || !topmost) return;
+    Atom wm_state = XInternAtom(display, "_NET_WM_STATE", False);
+    Atom above = XInternAtom(display, "_NET_WM_STATE_ABOVE", False);
+    if (wm_state != None && above != None) {
+        Atom state = above;
+        XChangeProperty(display, w, wm_state, XA_ATOM, 32, PropModeReplace,
+                        (unsigned char *)&state, 1);
+    }
+}
+
+/* Applies or clears the min/max size constraints of a window. */
+static void apply_xwindow_size_hints(HollowLinuxWindow *rec) {
+    if (!display || !rec || !rec->window) return;
+    XSizeHints hints;
+    memset(&hints, 0, sizeof(hints));
+    if (rec->min_w > 0 || rec->min_h > 0) {
+        hints.flags |= PMinSize;
+        hints.min_width = spx(rec->min_w > 0 ? rec->min_w : 1);
+        hints.min_height = spx(rec->min_h > 0 ? rec->min_h : 1);
+    }
+    if (rec->max_w > 0 || rec->max_h > 0) {
+        hints.flags |= PMaxSize;
+        hints.max_width = spx(rec->max_w > 0 ? rec->max_w : 1);
+        hints.max_height = spx(rec->max_h > 0 ? rec->max_h : 1);
+    }
+    XSetWMNormalHints(display, rec->window, &hints);
+}
+
+static void send_wm_state_message(Window w, int add, Atom first, Atom second) {
+    if (!display || !w) return;
+    Atom wm_state = XInternAtom(display, "_NET_WM_STATE", False);
+    if (wm_state == None) return;
+    XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = w;
+    ev.xclient.message_type = wm_state;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = add ? 1L : 0L;
+    ev.xclient.data.l[1] = (long)first;
+    ev.xclient.data.l[2] = (long)second;
+    ev.xclient.data.l[3] = 1L;
+    XSendEvent(display, RootWindow(display, screen), False,
+               SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+    XFlush(display);
+}
+
+static void set_xwindow_drop_enabled(HollowLinuxWindow *rec, int enabled) {
+    if (!display || !rec || !rec->window) return;
+    xdnd_intern_atoms();
+    if (enabled) {
+        unsigned long version = 5;
+        XChangeProperty(display, rec->window, xdnd_aware_atom, XA_ATOM, 32,
+                        PropModeReplace, (unsigned char *)&version, 1);
+    } else {
+        XDeleteProperty(display, rec->window, xdnd_aware_atom);
+    }
+    XFlush(display);
+}
+
+static int register_linux_window_record(Window w, const char *title, int id, XIC input_context) {
+    if (!w || win_count >= HOLLOW_MAX_WINDOWS) return -1;
+    HollowLinuxWindow *rec = &win_records[win_count];
+    memset(rec, 0, sizeof(*rec));
+    rec->window = w;
+    rec->xic = input_context;
+    rec->id = id;
+    rec->title = hollow_strdup(title && title[0] ? title : "Project Hollow");
+    if (!rec->title) rec->title = hollow_strdup("");
+    win_count++;
+    return win_count - 1;
+}
+
+static Window create_hollow_xwindow(int width, int height, const char *title,
+                                    int x, int y, int flags) {
+    if (!display) return 0;
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
     Window root = RootWindow(display, screen);
+    int pos_x = (flags & HOLLOW_WINDOW_POSITIONED) ? spx(x) : 0;
+    int pos_y = (flags & HOLLOW_WINDOW_POSITIONED) ? spx(y) : 0;
 
-    window = XCreateSimpleWindow(
+    Window w = XCreateSimpleWindow(
         display,
         root,
-        0, 0,
-        spx(width), spx(height),
+        pos_x, pos_y,
+        (unsigned int)spx(width), (unsigned int)spx(height),
         0,
         BlackPixel(display, screen),
         BlackPixel(display, screen)
     );
+    if (!w) return 0;
 
-    if (!window) {
-        XCloseDisplay(display);
-        display = NULL;
-        return 0;
-    }
-
-    XStoreName(display, window, "Project Hollow");
+    const char *window_title = title && title[0] ? title : "Project Hollow";
+    apply_xwindow_title(w, window_title);
+    if (flags & HOLLOW_WINDOW_FRAMELESS) apply_xwindow_frameless(w, 1);
+    if (flags & HOLLOW_WINDOW_TOPMOST) apply_xwindow_topmost(w, 1);
 
     XSelectInput(
         display,
-        window,
+        w,
         ExposureMask |
         KeyPressMask |
         KeyReleaseMask |
@@ -955,38 +1594,271 @@ HOLLOW_EXPORT int hollow_create_window(int width, int height) {
         StructureNotifyMask
     );
 
-    wm_delete_window = XInternAtom(display, "WM_DELETE_WINDOW", False);
+    if (wm_delete_window != None)
+        XSetWMProtocols(display, w, &wm_delete_window, 1);
 
-    XSetWMProtocols(display, window, &wm_delete_window, 1);
-
-    create_cursors();
-    XDefineCursor(display, window, cursors[HOLLOW_CURSOR_ARROW]);
-
-    gc = DefaultGC(display, screen);
-
-    /* Input method for composed/Unicode text plus detectable auto-repeat, so a
-       held key arrives as repeated KeyPress events instead of release/press pairs. */
-    xim = XOpenIM(display, NULL, NULL, NULL);
-    if (xim) {
-        xic = XCreateIC(
-            xim,
-            XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
-            XNClientWindow, window,
-            XNFocusWindow, window,
-            NULL
-        );
-        if (!xic) {
-            XCloseIM(xim);
-            xim = NULL;
-        }
+    if (flags & HOLLOW_WINDOW_POSITIONED) {
+        XSizeHints hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.flags = USPosition | PPosition;
+        hints.x = pos_x;
+        hints.y = pos_y;
+        XSetWMNormalHints(display, w, &hints);
     }
-    XkbSetDetectableAutoRepeat(display, True, NULL);
 
-    XMapWindow(display, window);
+    if (cursors[HOLLOW_CURSOR_ARROW])
+        XDefineCursor(display, w, cursors[HOLLOW_CURSOR_ARROW]);
+    return w;
+}
+
+HOLLOW_EXPORT int hollow_create_window(int width, int height) {
+    if (win_count > 0) return 0;
+    if (!ensure_x_display()) return 0;
+
+    Window w = create_hollow_xwindow(width, height, "Project Hollow", 0, 0, 0);
+    if (!w) return 0;
+
+    win_next_id = 1;
+    int idx = register_linux_window_record(w, "Project Hollow", 1, create_window_xic(w));
+    if (idx < 0) {
+        XDestroyWindow(display, w);
+        return 0;
+    }
+
+    switch_linux_active_window(idx);
+    window = w;
+    xic = win_records[idx].xic;
+    running = 1;
+    XMapWindow(display, w);
     XFlush(display);
+    return 1;
+}
 
+HOLLOW_EXPORT int hollow_create_window_ex(int width, int height, const char *title,
+                                          int x, int y, int flags) {
+    if (win_count >= HOLLOW_MAX_WINDOWS) return 0;
+    if (!ensure_x_display()) return 0;
+
+    Window w = create_hollow_xwindow(width, height, title, x, y, flags);
+    if (!w) return 0;
+
+    int id = ++win_next_id;
+    if (id <= 0) id = win_next_id = 1;
+    while (find_linux_window_id_index(id) >= 0) id = ++win_next_id;
+
+    int idx = register_linux_window_record(w, title, id, create_window_xic(w));
+    if (idx < 0) {
+        XDestroyWindow(display, w);
+        return 0;
+    }
+
+    switch_linux_active_window(idx);
+    window = w;
+    xic = win_records[idx].xic;
+    running = 1;
+    XMapWindow(display, w);
+    XFlush(display);
+    return id;
+}
+
+HOLLOW_EXPORT int hollow_window_select(int id) {
+    int idx = find_linux_window_id_index(id);
+    if (idx < 0) {
+        /* The selected window no longer exists: make poll_events() report the
+           session as ended to the caller whose tick selected it. */
+        running = 0;
+        return 0;
+    }
+    switch_linux_active_window(idx);
+    window = win_records[idx].window;
+    xic = win_records[idx].xic;
     running = 1;
     return 1;
+}
+
+HOLLOW_EXPORT int hollow_window_get_id(void) {
+    HollowLinuxWindow *rec = active_linux_record();
+    return rec ? rec->id : 0;
+}
+
+HOLLOW_EXPORT int hollow_window_list(int *ids, int capacity) {
+    int total = win_count;
+    if (ids && capacity > 0) {
+        int n = total < capacity ? total : capacity;
+        for (int i = 0; i < n; i++)
+            ids[i] = win_records[i].id;
+    }
+    return total;
+}
+
+HOLLOW_EXPORT void hollow_window_set_title(const char *title) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec || !rec->window) return;
+    char *copy = hollow_strdup(title ? title : "");
+    if (copy) {
+        free(rec->title);
+        rec->title = copy;
+    }
+    apply_xwindow_title(rec->window, title ? title : "");
+    XFlush(display);
+}
+
+HOLLOW_EXPORT int hollow_window_get_title(char *buffer, int capacity) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec) return 0;
+    const char *title = rec->title ? rec->title : "";
+    int len = (int)strlen(title);
+    int required = len + 1;
+    if (buffer && capacity > 0) {
+        int copy = len < capacity - 1 ? len : capacity - 1;
+        if (copy > 0) memcpy(buffer, title, (size_t)copy);
+        buffer[copy] = '\0';
+    }
+    return required;
+}
+
+HOLLOW_EXPORT void hollow_window_set_size(int width, int height) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec || !rec->window || !display) return;
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    if (rec->min_w > 0 && width < rec->min_w) width = rec->min_w;
+    if (rec->min_h > 0 && height < rec->min_h) height = rec->min_h;
+    if (rec->max_w > 0 && width > rec->max_w) width = rec->max_w;
+    if (rec->max_h > 0 && height > rec->max_h) height = rec->max_h;
+    XResizeWindow(display, rec->window, (unsigned int)spx(width), (unsigned int)spx(height));
+    XFlush(display);
+}
+
+HOLLOW_EXPORT void hollow_window_get_size(int *width, int *height) {
+    int w = 0;
+    int h = 0;
+    HollowLinuxWindow *rec = active_linux_record();
+    if (rec && rec->window && display) {
+        XWindowAttributes attr;
+        if (XGetWindowAttributes(display, rec->window, &attr)) {
+            float s = hollow_platform_get_dpi_scale();
+            if (s <= 0.0f) s = 1.0f;
+            w = (int)(attr.width / s + 0.5f);
+            h = (int)(attr.height / s + 0.5f);
+        }
+    }
+    if (width) *width = w;
+    if (height) *height = h;
+}
+
+HOLLOW_EXPORT void hollow_window_set_position(int x, int y) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec || !rec->window || !display) return;
+    XMoveWindow(display, rec->window, spx(x), spx(y));
+    XFlush(display);
+}
+
+HOLLOW_EXPORT void hollow_window_get_position(int *x, int *y) {
+    int px = 0;
+    int py = 0;
+    HollowLinuxWindow *rec = active_linux_record();
+    if (rec && rec->window && display) {
+        Window root = RootWindow(display, screen);
+        Window child = 0;
+        int rx = 0, ry = 0;
+        if (XTranslateCoordinates(display, rec->window, root, 0, 0, &rx, &ry, &child)) {
+            float s = hollow_platform_get_dpi_scale();
+            if (s <= 0.0f) s = 1.0f;
+            px = (int)(rx / s + 0.5f);
+            py = (int)(ry / s + 0.5f);
+        }
+    }
+    if (x) *x = px;
+    if (y) *y = py;
+}
+
+HOLLOW_EXPORT void hollow_window_center(void) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec || !rec->window || !display) return;
+    XWindowAttributes attr;
+    if (!XGetWindowAttributes(display, rec->window, &attr)) return;
+    int sw = DisplayWidth(display, screen);
+    int sh = DisplayHeight(display, screen);
+    int px = (sw - attr.width) / 2;
+    int py = (sh - attr.height) / 2;
+    if (px < 0) px = 0;
+    if (py < 0) py = 0;
+    XMoveWindow(display, rec->window, px, py);
+    XFlush(display);
+}
+
+HOLLOW_EXPORT void hollow_window_set_min_size(int width, int height) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec) return;
+    rec->min_w = width > 0 ? width : 0;
+    rec->min_h = height > 0 ? height : 0;
+    apply_xwindow_size_hints(rec);
+}
+
+HOLLOW_EXPORT void hollow_window_set_max_size(int width, int height) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec) return;
+    rec->max_w = width > 0 ? width : 0;
+    rec->max_h = height > 0 ? height : 0;
+    apply_xwindow_size_hints(rec);
+}
+
+HOLLOW_EXPORT void hollow_window_maximize(void) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec || !rec->window || !display) return;
+    Atom vert = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+    Atom horz = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+    send_wm_state_message(rec->window, 1, vert, horz);
+    rec->maximized = 1;
+}
+
+HOLLOW_EXPORT void hollow_window_unmaximize(void) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec || !rec->window || !display) return;
+    if (!rec->maximized) return;
+    Atom vert = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+    Atom horz = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+    send_wm_state_message(rec->window, 0, vert, horz);
+    rec->maximized = 0;
+}
+
+HOLLOW_EXPORT void hollow_window_minimize(void) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec || !rec->window || !display) return;
+    XIconifyWindow(display, rec->window, screen);
+    XFlush(display);
+}
+
+HOLLOW_EXPORT void hollow_window_restore(void) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec || !rec->window || !display) return;
+    if (rec->maximized) {
+        Atom vert = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+        Atom horz = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+        send_wm_state_message(rec->window, 0, vert, horz);
+        rec->maximized = 0;
+    }
+    XMapWindow(display, rec->window);
+    XRaiseWindow(display, rec->window);
+    XFlush(display);
+}
+
+HOLLOW_EXPORT int hollow_window_is_maximized(void) {
+    HollowLinuxWindow *rec = active_linux_record();
+    return rec && rec->maximized ? 1 : 0;
+}
+
+HOLLOW_EXPORT int hollow_window_is_minimized(void) {
+    HollowLinuxWindow *rec = active_linux_record();
+    return rec && rec->minimized ? 1 : 0;
+}
+
+HOLLOW_EXPORT void hollow_enable_file_drop(int enabled) {
+    HollowLinuxWindow *rec = active_linux_record();
+    if (!rec) return;
+    rec->drop_enabled = enabled ? 1 : 0;
+    set_xwindow_drop_enabled(rec, rec->drop_enabled);
 }
 
 /* ---------------------------------------------------------
@@ -1000,7 +1872,7 @@ HOLLOW_EXPORT int hollow_poll_events(void) {
         XEvent ev;
         XNextEvent(display, &ev);
         if (ev.type != SelectionRequest && ev.type != SelectionClear &&
-            XFilterEvent(&ev, window))
+            XFilterEvent(&ev, ev.xany.window))
             continue;
         process_event(&ev);
     }
@@ -1053,48 +1925,21 @@ HOLLOW_EXPORT int hollow_set_fullscreen(int fullscreen) {
     XFlush(display);
 
     fullscreen_active = want;
+    HollowLinuxWindow *rec = active_linux_record();
+    if (rec) rec->fullscreen = want;
     return fullscreen_active;
 }
 
 HOLLOW_EXPORT void hollow_close_window(void) {
-    running = 0;
-    fullscreen_active = 0;
-
-    destroy_cairo();
-    destroy_cursors();
-
-    if (display && window) {
-        XSync(display, False);
-        XDestroyWindow(display, window);
-        window = 0;
+    HollowLinuxWindow *rec = active_linux_record();
+    if (rec && rec->window && display) {
+        /* Removes the record; a remaining window becomes active or, for the
+           last window, the shared X connection is released. */
+        remove_linux_window_record(rec->window);
+        return;
     }
-
-    if (display && clipboard_window) {
-        XDestroyWindow(display, clipboard_window);
-        clipboard_window = 0;
-    }
-    free(clipboard_owned);
-    clipboard_owned = NULL;
-    clipboard_owned_len = 0;
-
-    if (xic) {
-        XDestroyIC(xic);
-        xic = NULL;
-    }
-    if (xim) {
-        XCloseIM(xim);
-        xim = NULL;
-    }
-    memset(key_down, 0, sizeof(key_down));
-
-    if (display) {
-        XSync(display, False);
-        XCloseDisplay(display);
-        display = NULL;
-    }
-
-    wm_delete_window = None;
-    gc = NULL;
+    win_next_id = 0;
+    linux_release_shared();
 }
 
 /* ---------------------------------------------------------
@@ -1223,6 +2068,7 @@ static void clipboard_intern_atoms(void) {
     clipboard_text_atom = XInternAtom(display, "TEXT", False);
     clipboard_text_plain_atom = XInternAtom(display, "text/plain", False);
     clipboard_text_plain_utf8_atom = XInternAtom(display, "text/plain;charset=utf-8", False);
+    clipboard_image_png_atom = XInternAtom(display, "image/png", False);
 }
 
 static Window clipboard_owner_window(void) {
@@ -1243,6 +2089,9 @@ static void clipboard_handle_event(XEvent *ev) {
             free(clipboard_owned);
             clipboard_owned = NULL;
             clipboard_owned_len = 0;
+            free(clipboard_owned_image);
+            clipboard_owned_image = NULL;
+            clipboard_owned_image_len = 0;
         }
         return;
     }
@@ -1261,26 +2110,39 @@ static void clipboard_handle_event(XEvent *ev) {
 
     Atom property = req->property != None ? req->property : req->target;
 
-    if (req->selection == clipboard_atom && clipboard_owned != NULL) {
+    if (req->selection == clipboard_atom && (clipboard_owned != NULL || clipboard_owned_image != NULL)) {
         if (req->target == clipboard_targets_atom) {
-            Atom targets[4];
-            targets[0] = clipboard_targets_atom;
-            targets[1] = clipboard_utf8_atom;
-            targets[2] = clipboard_text_plain_atom;
-            targets[3] = XA_STRING;
+            Atom targets[6];
+            int count = 0;
+            targets[count++] = clipboard_targets_atom;
+            if (clipboard_owned != NULL) {
+                targets[count++] = clipboard_utf8_atom;
+                targets[count++] = clipboard_text_plain_atom;
+                targets[count++] = XA_STRING;
+            }
+            if (clipboard_owned_image != NULL && clipboard_image_png_atom != None)
+                targets[count++] = clipboard_image_png_atom;
             XChangeProperty(display, req->requestor, property, XA_ATOM, 32,
-                            PropModeReplace, (unsigned char *)targets, 4);
+                            PropModeReplace, (unsigned char *)targets, count);
             reply.xselection.property = property;
-        } else if (req->target == clipboard_utf8_atom ||
-                   req->target == clipboard_text_plain_utf8_atom ||
-                   req->target == clipboard_text_plain_atom ||
-                   req->target == clipboard_text_atom ||
-                   req->target == XA_STRING) {
+        } else if (clipboard_owned != NULL &&
+                   (req->target == clipboard_utf8_atom ||
+                    req->target == clipboard_text_plain_utf8_atom ||
+                    req->target == clipboard_text_plain_atom ||
+                    req->target == clipboard_text_atom ||
+                    req->target == XA_STRING)) {
             XChangeProperty(display, req->requestor, property,
                             req->target == XA_STRING ? XA_STRING : clipboard_utf8_atom,
                             8, PropModeReplace,
                             (const unsigned char *)clipboard_owned,
                             (int)clipboard_owned_len);
+            reply.xselection.property = property;
+        } else if (clipboard_owned_image != NULL &&
+                   req->target == clipboard_image_png_atom &&
+                   clipboard_image_png_atom != None) {
+            XChangeProperty(display, req->requestor, property, clipboard_image_png_atom,
+                            8, PropModeReplace, clipboard_owned_image,
+                            clipboard_owned_image_len);
             reply.xselection.property = property;
         }
     }
@@ -1386,6 +2248,9 @@ HOLLOW_EXPORT int hollow_clipboard_set_text(const char *text) {
     free(clipboard_owned);
     clipboard_owned = copy;
     clipboard_owned_len = len;
+    free(clipboard_owned_image);
+    clipboard_owned_image = NULL;
+    clipboard_owned_image_len = 0;
     return 1;
 }
 
@@ -1439,6 +2304,113 @@ HOLLOW_EXPORT int hollow_clipboard_get_text(char *buffer, int capacity) {
         return written;
     }
     return 0;
+}
+
+
+/* ---------------------------------------------------------
+   Clipboard images - image/png served over the CLIPBOARD selection
+--------------------------------------------------------- */
+
+static int clipboard_decode_png_to_rgba(const unsigned char *data, int len,
+                                        int *width, int *height,
+                                        char *buffer, int capacity) {
+    if (!data || len <= 0) return 0;
+    int cw = 0, ch = 0, comp = 0;
+    unsigned char *rgba = stbi_load_from_memory(data, len, &cw, &ch, &comp, 4);
+    if (!rgba || cw <= 0 || ch <= 0) {
+        if (rgba) stbi_image_free(rgba);
+        return 0;
+    }
+    long long bytes = (long long)cw * (long long)ch * 4;
+    if (bytes <= 0 || bytes > 0x7fffffffLL) {
+        stbi_image_free(rgba);
+        return 0;
+    }
+    int required = (int)bytes;
+    if (width) *width = cw;
+    if (height) *height = ch;
+    if (buffer && capacity >= required)
+        memcpy(buffer, rgba, (size_t)required);
+    stbi_image_free(rgba);
+    return required;
+}
+
+HOLLOW_EXPORT int hollow_clipboard_get_image(int *width, int *height, char *buffer, int capacity) {
+    if (width) *width = 0;
+    if (height) *height = 0;
+    if (capacity < 0) capacity = 0;
+    if (!display) return 0;
+    clipboard_intern_atoms();
+    if (clipboard_atom == None || clipboard_image_png_atom == None) return 0;
+
+    Window owner = XGetSelectionOwner(display, clipboard_atom);
+    if (owner == None) return 0;
+    Window requestor = clipboard_owner_window();
+    if (!requestor) return 0;
+
+    /* Our own process owns the clipboard: no round trip needed. */
+    if (owner == requestor) {
+        if (!clipboard_owned_image || clipboard_owned_image_len <= 0) return 0;
+        return clipboard_decode_png_to_rgba(clipboard_owned_image, clipboard_owned_image_len,
+                                            width, height, buffer, capacity);
+    }
+
+    Atom property = XInternAtom(display, "HOLLOW_CLIPBOARD_IMAGE", False);
+    XDeleteProperty(display, requestor, property);
+    XConvertSelection(display, clipboard_atom, clipboard_image_png_atom, property,
+                      requestor, CurrentTime);
+    XFlush(display);
+
+    XEvent notify;
+    if (!clipboard_wait_notify(requestor, clipboard_atom, &notify, 1000)) return 0;
+    if (notify.xselection.property == None) return 0;
+
+    Atom actual_type = None;
+    int actual_format = 0;
+    unsigned long nitems = 0, bytes_after = 0;
+    unsigned char *data = NULL;
+    int status = XGetWindowProperty(display, requestor, property, 0,
+                                    (long)(64 * 1024 * 1024 / 4), True, AnyPropertyType,
+                                    &actual_type, &actual_format, &nitems, &bytes_after, &data);
+    if (status != Success || !data) return 0;
+    int result = 0;
+    if (actual_format == 8 && nitems > 0 && nitems <= 0x7fffffffUL)
+        result = clipboard_decode_png_to_rgba(data, (int)nitems, width, height, buffer, capacity);
+    XFree(data);
+    return result;
+}
+
+HOLLOW_EXPORT int hollow_clipboard_set_image(int width, int height, const void *rgba) {
+    if (!display || !rgba || width <= 0 || height <= 0) return 0;
+    if (width > HOLLOW_PNG_MAX_DIM || height > HOLLOW_PNG_MAX_DIM) return 0;
+    long long bytes = (long long)width * (long long)height * 4;
+    if (bytes <= 0 || bytes > 64LL * 1024 * 1024) return 0;
+    clipboard_intern_atoms();
+    if (clipboard_atom == None) return 0;
+    Window owner = clipboard_owner_window();
+    if (!owner) return 0;
+
+    int png_len = 0;
+    unsigned char *png = hollow_encode_png_rgba((const unsigned char *)rgba, width, height, &png_len);
+    if (!png || png_len <= 0) {
+        free(png);
+        return 0;
+    }
+
+    XSetSelectionOwner(display, clipboard_atom, owner, CurrentTime);
+    XFlush(display);
+    if (XGetSelectionOwner(display, clipboard_atom) != owner) {
+        free(png);
+        return 0;
+    }
+
+    free(clipboard_owned);
+    clipboard_owned = NULL;
+    clipboard_owned_len = 0;
+    free(clipboard_owned_image);
+    clipboard_owned_image = png;
+    clipboard_owned_image_len = png_len;
+    return 1;
 }
 
 /* ---------------------------------------------------------

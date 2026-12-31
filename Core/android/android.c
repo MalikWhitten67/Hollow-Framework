@@ -40,6 +40,22 @@ static int g_running = 0;
 static int g_redraw_pending = 0;
 static int g_surface_logged = 0;
 
+/* Window/app state (Android hosts a single activity surface; additional
+   hollow_create_window_ex() windows share it and track their own metadata). */
+static int g_window_id = 0;
+static int g_window_next_id = 0;
+static char g_window_title[256] = "";
+static int g_window_x = 0;
+static int g_window_y = 0;
+static int g_window_min_w = 0, g_window_min_h = 0;
+static int g_window_max_w = 0, g_window_max_h = 0;
+static int g_drop_enabled = 0;
+
+/* In-process RGBA clipboard image fallback (JNI clipboard image is optional). */
+static unsigned char *g_clipboard_image = NULL;
+static int g_clipboard_image_w = 0;
+static int g_clipboard_image_h = 0;
+
 /* ---------------------------------------------------------
    Forward declarations
    --------------------------------------------------------- */
@@ -1336,7 +1352,21 @@ void hollow_android_shutdown(void) {
    included hollow_core.c and hollow_css.c)
    --------------------------------------------------------- */
 
+static void android_copy_window_title(const char *title) {
+    const char *src = title && title[0] ? title : "Project Hollow";
+    size_t n = strlen(src);
+    if (n >= sizeof(g_window_title)) n = sizeof(g_window_title) - 1;
+    memcpy(g_window_title, src, n);
+    g_window_title[n] = '\0';
+}
+
 HOLLOW_EXPORT int hollow_create_window(int width, int height) {
+    if (g_window_id != 0) return 0;
+    g_window_next_id = 1;
+    g_window_id = 1;
+    android_copy_window_title("Project Hollow");
+    g_window_x = 0;
+    g_window_y = 0;
     g_running = 1;
     g_redraw_pending = 1;
     hollow_platform_push_resize();
@@ -1352,6 +1382,112 @@ HOLLOW_EXPORT int hollow_create_window(int width, int height) {
     return 1;
 }
 
+HOLLOW_EXPORT int hollow_create_window_ex(int width, int height, const char *title,
+                                          int x, int y, int flags) {
+    (void)flags;
+    if (g_window_id == 0) {
+        /* First window in this session: create the primary one. */
+        if (!hollow_create_window(width, height)) return 0;
+        android_copy_window_title(title);
+        return g_window_id;
+    }
+    int id = ++g_window_next_id;
+    if (id <= 0) id = g_window_next_id = 1;
+    g_window_id = id;
+    android_copy_window_title(title);
+    g_window_x = x;
+    g_window_y = y;
+    g_running = 1;
+    g_redraw_pending = 1;
+    return id;
+}
+
+HOLLOW_EXPORT int hollow_window_select(int id) {
+    if (g_window_id == 0 || id != g_window_id) {
+        g_running = 0;
+        return 0;
+    }
+    g_running = 1;
+    return 1;
+}
+
+HOLLOW_EXPORT int hollow_window_get_id(void) { return g_window_id; }
+
+HOLLOW_EXPORT int hollow_window_list(int *ids, int capacity) {
+    if (g_window_id == 0) return 0;
+    if (ids && capacity > 0) ids[0] = g_window_id;
+    return 1;
+}
+
+HOLLOW_EXPORT void hollow_window_set_title(const char *title) {
+    android_copy_window_title(title ? title : "");
+}
+
+HOLLOW_EXPORT int hollow_window_get_title(char *buffer, int capacity) {
+    int len = (int)strlen(g_window_title);
+    int required = len + 1;
+    if (buffer && capacity > 0) {
+        int copy = len < capacity - 1 ? len : capacity - 1;
+        if (copy > 0) memcpy(buffer, g_window_title, (size_t)copy);
+        buffer[copy] = '\0';
+    }
+    return required;
+}
+
+HOLLOW_EXPORT void hollow_window_set_size(int width, int height) {
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    if (g_window_min_w > 0 && width < g_window_min_w) width = g_window_min_w;
+    if (g_window_min_h > 0 && height < g_window_min_h) height = g_window_min_h;
+    if (g_window_max_w > 0 && width > g_window_max_w) width = g_window_max_w;
+    if (g_window_max_h > 0 && height > g_window_max_h) height = g_window_max_h;
+    g_client_w = width;
+    g_client_h = height;
+    g_redraw_pending = 1;
+    hollow_platform_push_resize();
+}
+
+HOLLOW_EXPORT void hollow_window_get_size(int *width, int *height) {
+    if (width) *width = g_client_w;
+    if (height) *height = g_client_h;
+}
+
+HOLLOW_EXPORT void hollow_window_set_position(int x, int y) {
+    g_window_x = x;
+    g_window_y = y;
+}
+
+HOLLOW_EXPORT void hollow_window_get_position(int *x, int *y) {
+    if (x) *x = g_window_x;
+    if (y) *y = g_window_y;
+}
+
+HOLLOW_EXPORT void hollow_window_center(void) {
+    g_window_x = 0;
+    g_window_y = 0;
+}
+
+HOLLOW_EXPORT void hollow_window_set_min_size(int width, int height) {
+    g_window_min_w = width > 0 ? width : 0;
+    g_window_min_h = height > 0 ? height : 0;
+}
+
+HOLLOW_EXPORT void hollow_window_set_max_size(int width, int height) {
+    g_window_max_w = width > 0 ? width : 0;
+    g_window_max_h = height > 0 ? height : 0;
+}
+
+HOLLOW_EXPORT void hollow_window_maximize(void) {}
+HOLLOW_EXPORT void hollow_window_unmaximize(void) {}
+HOLLOW_EXPORT void hollow_window_minimize(void) {}
+HOLLOW_EXPORT void hollow_window_restore(void) {}
+HOLLOW_EXPORT int hollow_window_is_maximized(void) { return 0; }
+HOLLOW_EXPORT int hollow_window_is_minimized(void) { return 0; }
+
+HOLLOW_EXPORT void hollow_enable_file_drop(int enabled) {
+    g_drop_enabled = enabled ? 1 : 0;
+}
+
 HOLLOW_EXPORT int hollow_poll_events(void) {
     if (!g_running) return 0;
     if (g_redraw_pending && hollow_android_has_surface()) {
@@ -1365,6 +1501,12 @@ HOLLOW_EXPORT int hollow_poll_events(void) {
 
 HOLLOW_EXPORT void hollow_close_window(void) {
     g_running = 0;
+    g_window_id = 0;
+    g_window_next_id = 0;
+    free(g_clipboard_image);
+    g_clipboard_image = NULL;
+    g_clipboard_image_w = 0;
+    g_clipboard_image_h = 0;
 }
 
 /* Native window fullscreen is not implemented on this backend yet. */
@@ -1430,6 +1572,35 @@ HOLLOW_EXPORT int hollow_clipboard_set_text(const char *text) {
 HOLLOW_EXPORT int hollow_clipboard_get_text(char *buffer, int capacity) {
     (void)buffer; (void)capacity;
     return 0;
+}
+
+HOLLOW_EXPORT int hollow_clipboard_get_image(int *width, int *height, char *buffer, int capacity) {
+    if (width) *width = 0;
+    if (height) *height = 0;
+    if (!g_clipboard_image || g_clipboard_image_w <= 0 || g_clipboard_image_h <= 0) return 0;
+    long long bytes = (long long)g_clipboard_image_w * (long long)g_clipboard_image_h * 4;
+    if (bytes <= 0 || bytes > 0x7fffffffLL) return 0;
+    int required = (int)bytes;
+    if (width) *width = g_clipboard_image_w;
+    if (height) *height = g_clipboard_image_h;
+    if (buffer && capacity >= required)
+        memcpy(buffer, g_clipboard_image, (size_t)required);
+    return required;
+}
+
+HOLLOW_EXPORT int hollow_clipboard_set_image(int width, int height, const void *rgba) {
+    if (!rgba || width <= 0 || height <= 0) return 0;
+    if (width > HOLLOW_PNG_MAX_DIM || height > HOLLOW_PNG_MAX_DIM) return 0;
+    long long bytes = (long long)width * (long long)height * 4;
+    if (bytes <= 0 || bytes > 64LL * 1024 * 1024) return 0;
+    unsigned char *copy = (unsigned char *)malloc((size_t)bytes);
+    if (!copy) return 0;
+    memcpy(copy, rgba, (size_t)bytes);
+    free(g_clipboard_image);
+    g_clipboard_image = copy;
+    g_clipboard_image_w = width;
+    g_clipboard_image_h = height;
+    return 1;
 }
 
 HOLLOW_EXPORT int hollow_pick_folder(char *buffer, int capacity) {

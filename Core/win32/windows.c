@@ -1509,6 +1509,254 @@ static void render_commands(HDC dc, const RECT *dirty)
     RestoreDC(dc, saved);
 }
 
+
+/* ---------------------------------------------------------
+   Multiple windows and per-window state
+--------------------------------------------------------- */
+
+#define HOLLOW_MAX_WINDOWS 16
+#define HOLLOW_URL_MAGIC 0x484F4C55u
+
+typedef struct HollowWinRecord {
+    HWND hwnd;
+    int id;
+    char *title;
+    int min_w, min_h, max_w, max_h; /* logical client px, 0 = unset */
+    HollowCommand *saved_cmds;
+    int saved_cmd_count;
+    int drop_enabled;
+    int pending_resize;
+    int minimized;
+    int fullscreen;
+    LONG_PTR fullscreen_saved_style;
+    LONG_PTR fullscreen_saved_exstyle;
+    RECT fullscreen_saved_rect;
+} HollowWinRecord;
+
+static HollowWinRecord win_records[HOLLOW_MAX_WINDOWS];
+static int win_count = 0;
+static int win_active = -1;
+static int win_next_id = 0;
+
+static WCHAR *utf8_to_wide_alloc(const char *text);
+static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+
+static HollowWinRecord *active_record(void) {
+    if (win_active < 0 || win_active >= win_count) return NULL;
+    return &win_records[win_active];
+}
+
+static int find_window_index(HWND hwnd) {
+    if (!hwnd) return -1;
+    for (int i = 0; i < win_count; i++)
+        if (win_records[i].hwnd == hwnd) return i;
+    return -1;
+}
+
+static int find_window_id_index(int id) {
+    for (int i = 0; i < win_count; i++)
+        if (win_records[i].id == id) return i;
+    return -1;
+}
+
+/* Copies the live (selected window's) command queue and fullscreen
+   placement into the active record before switching away. */
+static void save_active_window_state(void) {
+    if (win_active < 0 || win_active >= win_count) return;
+    HollowWinRecord *cur = &win_records[win_active];
+    free(cur->saved_cmds);
+    cur->saved_cmds = hollow_cmd_save(&cur->saved_cmd_count);
+    cur->fullscreen = fullscreen_active;
+    cur->fullscreen_saved_style = fullscreen_saved_style;
+    cur->fullscreen_saved_exstyle = fullscreen_saved_exstyle;
+    cur->fullscreen_saved_rect = fullscreen_saved_rect;
+}
+
+/* Makes record index the selected window (index < 0 selects nothing). */
+static void load_window_state(int index) {
+    if (index >= 0 && index < win_count) {
+        HollowWinRecord *next = &win_records[index];
+        win_active = index;
+        window_handle = next->hwnd;
+        running = 1;
+        fullscreen_active = next->fullscreen;
+        fullscreen_saved_style = next->fullscreen_saved_style;
+        fullscreen_saved_exstyle = next->fullscreen_saved_exstyle;
+        fullscreen_saved_rect = next->fullscreen_saved_rect;
+        hollow_cmd_restore(next->saved_cmds, next->saved_cmd_count);
+        free(next->saved_cmds);
+        next->saved_cmds = NULL;
+        next->saved_cmd_count = 0;
+        update_dpi(next->hwnd);
+        free_backbuffer();
+        if (next->pending_resize) {
+            next->pending_resize = 0;
+            hollow_platform_push_resize();
+        }
+    } else {
+        win_active = -1;
+        window_handle = NULL;
+        running = 0;
+        fullscreen_active = 0;
+        hollow_cmd_restore(NULL, 0);
+        free_backbuffer();
+    }
+}
+
+static void switch_active_window(int index) {
+    if (index == win_active) return;
+    save_active_window_state();
+    load_window_state(index);
+}
+
+static void remove_window_record(HWND hwnd) {
+    int idx = find_window_index(hwnd);
+    if (idx < 0) return;
+    int was_active = (idx == win_active);
+    int id = win_records[idx].id;
+    hollow_platform_push_lifecycle(HOLLOW_LIFECYCLE_QUIT, id);
+    free(win_records[idx].saved_cmds);
+    win_records[idx].saved_cmds = NULL;
+    free(win_records[idx].title);
+    win_records[idx].title = NULL;
+    for (int i = idx; i < win_count - 1; i++) win_records[i] = win_records[i + 1];
+    win_count--;
+    memset(&win_records[win_count], 0, sizeof(HollowWinRecord));
+    if (was_active) {
+        win_active = -1;
+        window_handle = NULL;
+        running = 0;
+        fullscreen_active = 0;
+        if (win_count > 0) {
+            load_window_state(0);
+        } else {
+            hollow_cmd_restore(NULL, 0);
+            free_backbuffer();
+            free_resource_caches();
+            win_next_id = 0;
+            PostQuitMessage(0);
+        }
+    } else if (win_active > idx) {
+        win_active--;
+    }
+}
+
+static HWND create_hollow_hwnd(int width, int height, const char *title,
+                               int x, int y, int flags) {
+    init_dpi();
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    if (!class_registered) {
+        WNDCLASSW wc = {0};
+        wc.lpfnWndProc = window_proc;
+        wc.hInstance = inst;
+        wc.lpszClassName = L"HollowWindow";
+        wc.hCursor = LoadCursorW(NULL, MAKEINTRESOURCEW(32512));
+        if (!RegisterClassW(&wc)) return NULL;
+        class_registered = 1;
+    }
+    int frameless = (flags & HOLLOW_WINDOW_FRAMELESS) != 0;
+    DWORD style = frameless ? WS_POPUP : WS_OVERLAPPEDWINDOW;
+    DWORD exstyle = 0;
+    if (flags & HOLLOW_WINDOW_TOPMOST) exstyle |= WS_EX_TOPMOST;
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    RECT desired = {0, 0, spx(width), spx(height)};
+    if (!AdjustWindowRectEx(&desired, style, FALSE, exstyle)) return NULL;
+    WCHAR *wide_title = utf8_to_wide_alloc(title && title[0] ? title : "Project Hollow");
+    int px = CW_USEDEFAULT;
+    int py = CW_USEDEFAULT;
+    if (flags & HOLLOW_WINDOW_POSITIONED) {
+        px = spx(x);
+        py = spx(y);
+    }
+    HWND hwnd = CreateWindowExW(
+        exstyle, L"HollowWindow",
+        wide_title ? wide_title : L"Project Hollow",
+        style, px, py,
+        desired.right - desired.left, desired.bottom - desired.top,
+        NULL, NULL, inst, NULL);
+    if (wide_title) free(wide_title);
+    return hwnd;
+}
+
+static int register_window_record(HWND hwnd, const char *title, int id) {
+    if (!hwnd || win_count >= HOLLOW_MAX_WINDOWS) return -1;
+    HollowWinRecord *rec = &win_records[win_count];
+    memset(rec, 0, sizeof(*rec));
+    rec->hwnd = hwnd;
+    rec->id = id;
+    rec->title = hollow_strdup(title && title[0] ? title : "Project Hollow");
+    if (!rec->title) rec->title = hollow_strdup("");
+    win_count++;
+    return win_count - 1;
+}
+
+static void show_new_window(HWND hwnd) {
+    /* The first ShowWindow call on a process ignores its nCmdShow argument
+       when the launcher supplied STARTUPINFO.wShowWindow (VS Code and other
+       ConPTY terminals pass SW_HIDE, which left the window invisible).
+       Consume that first call, then show and focus the window explicitly. */
+    ShowWindow(hwnd, SW_SHOWDEFAULT);
+    ShowWindow(hwnd, SW_SHOW);
+    SetForegroundWindow(hwnd);
+    UpdateWindow(hwnd);
+}
+
+static void set_window_drop_enabled(HWND hwnd, int enabled) {
+    DragAcceptFiles(hwnd, enabled ? TRUE : FALSE);
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    if (u32) {
+        typedef BOOL (WINAPI *ChangeFilterFn)(HWND, UINT, DWORD, void *);
+        ChangeFilterFn fn = (ChangeFilterFn)GetProcAddress(u32, "ChangeWindowMessageFilterEx");
+        if (fn) {
+            fn(hwnd, WM_DROPFILES, 1 /* MSGFLT_ALLOW */, NULL);
+            fn(hwnd, WM_COPYDATA, 1, NULL);
+            fn(hwnd, 0x0049 /* WM_COPYGLOBALDATA */, 1, NULL);
+        }
+    }
+}
+
+static void handle_drop_files(HDROP hdrop) {
+    if (!hdrop) return;
+    UINT count = DragQueryFileW(hdrop, 0xFFFFFFFFu, NULL, 0);
+    POINT pt;
+    pt.x = 0;
+    pt.y = 0;
+    DragQueryPoint(hdrop, &pt);
+    float s = hollow_platform_get_dpi_scale();
+    if (s <= 0.0f) s = 1.0f;
+    int lx = (int)(pt.x / s + 0.5f);
+    int ly = (int)(pt.y / s + 0.5f);
+    if (count > 0) {
+        if (count > 256) count = 256;
+        const char **paths = (const char **)calloc((size_t)count, sizeof(char *));
+        if (paths) {
+            int stored = 0;
+            for (UINT i = 0; i < count; i++) {
+                UINT len = DragQueryFileW(hdrop, i, NULL, 0);
+                if (len == 0) continue;
+                WCHAR *wide = (WCHAR *)malloc(((size_t)len + 1) * sizeof(WCHAR));
+                if (!wide) continue;
+                if (DragQueryFileW(hdrop, i, wide, len + 1) > 0) {
+                    int u8len = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
+                    if (u8len > 0) {
+                        char *u8 = (char *)malloc((size_t)u8len);
+                        if (u8 && WideCharToMultiByte(CP_UTF8, 0, wide, -1, u8, u8len, NULL, NULL) > 0)
+                            paths[stored++] = u8;
+                        else
+                            free(u8);
+                    }
+                }
+                free(wide);
+            }
+            if (stored > 0) hollow_platform_push_drop(paths, stored, lx, ly);
+            for (int i = 0; i < stored; i++) free((void *)paths[i]);
+            free(paths);
+        }
+    }
+    DragFinish(hdrop);
+}
+
 /* ---------------------------------------------------------
    Window procedure
 --------------------------------------------------------- */
@@ -1557,9 +1805,30 @@ static LRESULT CALLBACK window_proc(
         return 0;
 
     case WM_SIZE:
-        hollow_platform_push_resize();
+    {
+        int idx = find_window_index(hwnd);
+        HollowWinRecord *rec = idx >= 0 ? &win_records[idx] : NULL;
+        if (rec) {
+            if (wp == SIZE_MINIMIZED) {
+                if (!rec->minimized) {
+                    rec->minimized = 1;
+                    hollow_platform_push_lifecycle(HOLLOW_LIFECYCLE_BACKGROUND, rec->id);
+                }
+                rec->pending_resize = 1;
+            } else {
+                if (rec->minimized) {
+                    rec->minimized = 0;
+                    hollow_platform_push_lifecycle(HOLLOW_LIFECYCLE_FOREGROUND, rec->id);
+                }
+                if (idx == win_active) hollow_platform_push_resize();
+                else rec->pending_resize = 1;
+            }
+        } else {
+            hollow_platform_push_resize();
+        }
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
+    }
 
     case WM_DPICHANGED:
     {
@@ -1714,9 +1983,76 @@ static LRESULT CALLBACK window_proc(
         push_text_codepoint((unsigned int)wp);
         return 0;
 
+    case WM_SETFOCUS:
+    {
+        int idx = find_window_index(hwnd);
+        if (idx >= 0)
+            hollow_platform_push_lifecycle(HOLLOW_LIFECYCLE_FOCUS, win_records[idx].id);
+        return 0;
+    }
+
     case WM_KILLFOCUS:
+    {
+        int idx = find_window_index(hwnd);
+        if (idx >= 0)
+            hollow_platform_push_lifecycle(HOLLOW_LIFECYCLE_BLUR, win_records[idx].id);
         pending_high_surrogate = 0;
         break;
+    }
+
+    case WM_GETMINMAXINFO:
+    {
+        int idx = find_window_index(hwnd);
+        if (idx >= 0) {
+            HollowWinRecord *rec = &win_records[idx];
+            MINMAXINFO *mmi = (MINMAXINFO *)lp;
+            DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
+            DWORD ex = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if (mmi && (rec->min_w > 0 || rec->min_h > 0)) {
+                RECT r = {0, 0, spx(rec->min_w > 0 ? rec->min_w : 1),
+                          spx(rec->min_h > 0 ? rec->min_h : 1)};
+                if (AdjustWindowRectEx(&r, style, FALSE, ex)) {
+                    if (rec->min_w > 0)
+                        mmi->ptMinTrackSize.x = r.right - r.left;
+                    if (rec->min_h > 0)
+                        mmi->ptMinTrackSize.y = r.bottom - r.top;
+                }
+            }
+            if (mmi && (rec->max_w > 0 || rec->max_h > 0)) {
+                RECT r = {0, 0, spx(rec->max_w > 0 ? rec->max_w : 1),
+                          spx(rec->max_h > 0 ? rec->max_h : 1)};
+                if (AdjustWindowRectEx(&r, style, FALSE, ex)) {
+                    if (rec->max_w > 0)
+                        mmi->ptMaxTrackSize.x = r.right - r.left;
+                    if (rec->max_h > 0)
+                        mmi->ptMaxTrackSize.y = r.bottom - r.top;
+                }
+            }
+        }
+        return 0;
+    }
+
+    case WM_DROPFILES:
+        handle_drop_files((HDROP)wp);
+        return 0;
+
+    case WM_COPYDATA:
+    {
+        COPYDATASTRUCT *cds = (COPYDATASTRUCT *)lp;
+        if (cds && cds->dwData == (ULONG_PTR)HOLLOW_URL_MAGIC && cds->lpData && cds->cbData > 0) {
+            int len = (int)cds->cbData;
+            if (len > 8192) len = 8192;
+            char *url = (char *)malloc((size_t)len + 1);
+            if (url) {
+                memcpy(url, cds->lpData, (size_t)len);
+                url[len] = '\0';
+                hollow_platform_push_url(url);
+                free(url);
+            }
+            return TRUE;
+        }
+        break;
+    }
 
     case WM_SETCURSOR:
     {
@@ -1762,15 +2098,9 @@ static LRESULT CALLBACK window_proc(
     }
 
     case WM_DESTROY:
-        running = 0;
-        cleanup_shell_icons();
-        window_handle = NULL;
-
-        free_backbuffer();
-        free_resource_caches();
-
-        PostQuitMessage(0);
-
+        if (win_count <= 1)
+            cleanup_shell_icons();
+        remove_window_record(hwnd);
         return 0;
 
     case WM_PAINT:
@@ -1805,7 +2135,28 @@ static LRESULT CALLBACK window_proc(
             return 0;
         }
 
+        /* A non-selected window's paint temporarily swaps its saved commands
+           into the shared paint queue, then restores the selected window's. */
+        int paint_idx = find_window_index(hwnd);
+        int swapped = 0;
+        HollowWinRecord *paint_active = active_record();
+        HollowWinRecord *paint_self = paint_idx >= 0 ? &win_records[paint_idx] : NULL;
+        if (paint_self && paint_active && paint_idx != win_active)
+        {
+            save_active_window_state();
+            hollow_cmd_restore(paint_self->saved_cmds, paint_self->saved_cmd_count);
+            swapped = 1;
+        }
+
         render_commands(back_dc, &ps.rcPaint);
+
+        if (swapped && paint_active)
+        {
+            hollow_cmd_restore(paint_active->saved_cmds, paint_active->saved_cmd_count);
+            free(paint_active->saved_cmds);
+            paint_active->saved_cmds = NULL;
+            paint_active->saved_cmd_count = 0;
+        }
 
         BitBlt(
             dc,
@@ -2225,77 +2576,290 @@ static void hollow_win32_media_tick(void);
 
 HOLLOW_EXPORT int hollow_create_window(int width, int height)
 {
-    if (window_handle)
+    if (win_count > 0)
         return 0;
 
-    init_dpi();
-
-    HINSTANCE inst = GetModuleHandleW(NULL);
-
-    if (!class_registered)
-    {
-        WNDCLASSW wc = {0};
-
-        wc.lpfnWndProc = window_proc;
-        wc.hInstance = inst;
-        wc.lpszClassName = L"HollowWindow";
-        wc.hCursor = LoadCursorW(
-            NULL,
-            MAKEINTRESOURCEW(32512));
-
-        if (!RegisterClassW(&wc))
-            return 0;
-
-        class_registered = 1;
-    }
-
-    RECT desired = {
-        0,
-        0,
-        spx(width),
-        spx(height)};
-
-    if (!AdjustWindowRect(
-            &desired,
-            WS_OVERLAPPEDWINDOW,
-            FALSE))
-    {
-        return 0;
-    }
-
-    HWND hwnd = CreateWindowExW(
-        0,
-        L"HollowWindow",
-        L"Project Hollow",
-        WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        desired.right - desired.left,
-        desired.bottom - desired.top,
-        NULL,
-        NULL,
-        inst,
-        NULL);
-
+    HWND hwnd = create_hollow_hwnd(width, height, "Project Hollow",
+                                   CW_USEDEFAULT, CW_USEDEFAULT, 0);
     if (!hwnd)
         return 0;
 
+    win_next_id = 1;
+    int idx = register_window_record(hwnd, "Project Hollow", 1);
+    if (idx < 0) {
+        DestroyWindow(hwnd);
+        return 0;
+    }
+
+    /* Drop stale WM_QUIT messages so re-created windows keep polling. */
+    MSG stale;
+    while (PeekMessageW(&stale, NULL, WM_QUIT, WM_QUIT, PM_REMOVE)) {}
+
+    switch_active_window(idx);
     window_handle = hwnd;
-
-    update_dpi(hwnd);
-
     running = 1;
-
-    /* The first ShowWindow call on a process ignores its nCmdShow argument
-       when the launcher supplied STARTUPINFO.wShowWindow (VS Code and other
-       ConPTY terminals pass SW_HIDE, which left the window invisible).
-       Consume that first call, then show and focus the window explicitly. */
-    ShowWindow(hwnd, SW_SHOWDEFAULT);
-    ShowWindow(hwnd, SW_SHOW);
-    SetForegroundWindow(hwnd);
-    UpdateWindow(hwnd);
-
+    show_new_window(hwnd);
     return 1;
+}
+
+HOLLOW_EXPORT int hollow_create_window_ex(int width, int height, const char *title,
+                                          int x, int y, int flags)
+{
+    if (win_count >= HOLLOW_MAX_WINDOWS)
+        return 0;
+
+    HWND hwnd = create_hollow_hwnd(width, height, title, x, y, flags);
+    if (!hwnd)
+        return 0;
+
+    int id = ++win_next_id;
+    if (id <= 0)
+        id = win_next_id = 1;
+    while (find_window_id_index(id) >= 0)
+        id = ++win_next_id;
+
+    int idx = register_window_record(hwnd, title, id);
+    if (idx < 0) {
+        DestroyWindow(hwnd);
+        return 0;
+    }
+
+    MSG stale;
+    while (PeekMessageW(&stale, NULL, WM_QUIT, WM_QUIT, PM_REMOVE)) {}
+
+    switch_active_window(idx);
+    window_handle = hwnd;
+    running = 1;
+    show_new_window(hwnd);
+    return id;
+}
+
+HOLLOW_EXPORT int hollow_window_select(int id)
+{
+    int idx = find_window_id_index(id);
+    if (idx < 0) {
+        /* The selected window no longer exists: make poll_events() report the
+           session as ended to the caller whose tick selected it. */
+        running = 0;
+        return 0;
+    }
+    switch_active_window(idx);
+    window_handle = win_records[idx].hwnd;
+    running = 1;
+    return 1;
+}
+
+HOLLOW_EXPORT int hollow_window_get_id(void)
+{
+    HollowWinRecord *rec = active_record();
+    return rec ? rec->id : 0;
+}
+
+HOLLOW_EXPORT int hollow_window_list(int *ids, int capacity)
+{
+    int total = win_count;
+    if (ids && capacity > 0) {
+        int n = total < capacity ? total : capacity;
+        for (int i = 0; i < n; i++)
+            ids[i] = win_records[i].id;
+    }
+    return total;
+}
+
+HOLLOW_EXPORT void hollow_window_set_title(const char *title)
+{
+    HollowWinRecord *rec = active_record();
+    if (!rec || !rec->hwnd)
+        return;
+    char *copy = hollow_strdup(title ? title : "");
+    if (copy) {
+        free(rec->title);
+        rec->title = copy;
+    }
+    WCHAR *wide = utf8_to_wide_alloc(title ? title : "");
+    if (wide) {
+        SetWindowTextW(rec->hwnd, wide);
+        free(wide);
+    }
+}
+
+HOLLOW_EXPORT int hollow_window_get_title(char *buffer, int capacity)
+{
+    HollowWinRecord *rec = active_record();
+    if (!rec)
+        return 0;
+    const char *title = rec->title ? rec->title : "";
+    int len = (int)strlen(title);
+    int required = len + 1;
+    if (buffer && capacity > 0) {
+        int copy = len < capacity - 1 ? len : capacity - 1;
+        if (copy > 0)
+            memcpy(buffer, title, (size_t)copy);
+        buffer[copy] = '\0';
+    }
+    return required;
+}
+
+HOLLOW_EXPORT void hollow_window_set_size(int width, int height)
+{
+    HollowWinRecord *rec = active_record();
+    if (!rec || !rec->hwnd)
+        return;
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    if (rec->min_w > 0 && width < rec->min_w) width = rec->min_w;
+    if (rec->min_h > 0 && height < rec->min_h) height = rec->min_h;
+    if (rec->max_w > 0 && width > rec->max_w) width = rec->max_w;
+    if (rec->max_h > 0 && height > rec->max_h) height = rec->max_h;
+    DWORD style = (DWORD)GetWindowLongPtrW(rec->hwnd, GWL_STYLE);
+    DWORD ex = (DWORD)GetWindowLongPtrW(rec->hwnd, GWL_EXSTYLE);
+    RECT r = {0, 0, spx(width), spx(height)};
+    if (!AdjustWindowRectEx(&r, style, FALSE, ex))
+        return;
+    SetWindowPos(rec->hwnd, NULL, 0, 0,
+                 r.right - r.left, r.bottom - r.top,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
+HOLLOW_EXPORT void hollow_window_get_size(int *width, int *height)
+{
+    int w = 0;
+    int h = 0;
+    HollowWinRecord *rec = active_record();
+    if (rec && rec->hwnd) {
+        RECT r;
+        if (GetClientRect(rec->hwnd, &r)) {
+            float s = hollow_platform_get_dpi_scale();
+            if (s <= 0.0f) s = 1.0f;
+            w = (int)((r.right - r.left) / s + 0.5f);
+            h = (int)((r.bottom - r.top) / s + 0.5f);
+        }
+    }
+    if (width) *width = w;
+    if (height) *height = h;
+}
+
+HOLLOW_EXPORT void hollow_window_set_position(int x, int y)
+{
+    HollowWinRecord *rec = active_record();
+    if (!rec || !rec->hwnd)
+        return;
+    SetWindowPos(rec->hwnd, NULL, spx(x), spx(y), 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
+HOLLOW_EXPORT void hollow_window_get_position(int *x, int *y)
+{
+    int px = 0;
+    int py = 0;
+    HollowWinRecord *rec = active_record();
+    if (rec && rec->hwnd) {
+        RECT r;
+        if (GetWindowRect(rec->hwnd, &r)) {
+            float s = hollow_platform_get_dpi_scale();
+            if (s <= 0.0f) s = 1.0f;
+            px = (int)(r.left / s + 0.5f);
+            py = (int)(r.top / s + 0.5f);
+        }
+    }
+    if (x) *x = px;
+    if (y) *y = py;
+}
+
+HOLLOW_EXPORT void hollow_window_center(void)
+{
+    HollowWinRecord *rec = active_record();
+    if (!rec || !rec->hwnd)
+        return;
+    HMONITOR monitor = MonitorFromWindow(rec->hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info;
+    ZeroMemory(&info, sizeof(info));
+    info.cbSize = sizeof(info);
+    RECT wr;
+    if (!GetWindowRect(rec->hwnd, &wr))
+        return;
+    int w = wr.right - wr.left;
+    int h = wr.bottom - wr.top;
+    int x = 0;
+    int y = 0;
+    if (monitor && GetMonitorInfoW(monitor, &info)) {
+        x = info.rcWork.left + (info.rcWork.right - info.rcWork.left - w) / 2;
+        y = info.rcWork.top + (info.rcWork.bottom - info.rcWork.top - h) / 2;
+    } else {
+        int sw = GetSystemMetrics(SM_CXSCREEN);
+        int sh = GetSystemMetrics(SM_CYSCREEN);
+        x = (sw - w) / 2;
+        y = (sh - h) / 2;
+    }
+    SetWindowPos(rec->hwnd, NULL, x, y, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
+HOLLOW_EXPORT void hollow_window_set_min_size(int width, int height)
+{
+    HollowWinRecord *rec = active_record();
+    if (!rec)
+        return;
+    rec->min_w = width > 0 ? width : 0;
+    rec->min_h = height > 0 ? height : 0;
+}
+
+HOLLOW_EXPORT void hollow_window_set_max_size(int width, int height)
+{
+    HollowWinRecord *rec = active_record();
+    if (!rec)
+        return;
+    rec->max_w = width > 0 ? width : 0;
+    rec->max_h = height > 0 ? height : 0;
+}
+
+HOLLOW_EXPORT void hollow_window_maximize(void)
+{
+    HollowWinRecord *rec = active_record();
+    if (rec && rec->hwnd)
+        ShowWindow(rec->hwnd, SW_SHOWMAXIMIZED);
+}
+
+HOLLOW_EXPORT void hollow_window_unmaximize(void)
+{
+    HollowWinRecord *rec = active_record();
+    if (rec && rec->hwnd && IsZoomed(rec->hwnd))
+        ShowWindow(rec->hwnd, SW_RESTORE);
+}
+
+HOLLOW_EXPORT void hollow_window_minimize(void)
+{
+    HollowWinRecord *rec = active_record();
+    if (rec && rec->hwnd)
+        ShowWindow(rec->hwnd, SW_MINIMIZE);
+}
+
+HOLLOW_EXPORT void hollow_window_restore(void)
+{
+    HollowWinRecord *rec = active_record();
+    if (rec && rec->hwnd)
+        ShowWindow(rec->hwnd, SW_RESTORE);
+}
+
+HOLLOW_EXPORT int hollow_window_is_maximized(void)
+{
+    HollowWinRecord *rec = active_record();
+    return rec && rec->hwnd && IsZoomed(rec->hwnd) ? 1 : 0;
+}
+
+HOLLOW_EXPORT int hollow_window_is_minimized(void)
+{
+    HollowWinRecord *rec = active_record();
+    return rec && rec->hwnd && IsIconic(rec->hwnd) ? 1 : 0;
+}
+
+HOLLOW_EXPORT void hollow_enable_file_drop(int enabled)
+{
+    HollowWinRecord *rec = active_record();
+    if (!rec || !rec->hwnd)
+        return;
+    rec->drop_enabled = enabled ? 1 : 0;
+    set_window_drop_enabled(rec->hwnd, rec->drop_enabled);
 }
 
 HOLLOW_EXPORT void hollow_get_client_size(int *w, int *h)
@@ -2476,14 +3040,14 @@ HOLLOW_EXPORT int hollow_poll_events(void)
 
 HOLLOW_EXPORT void hollow_close_window(void)
 {
-    running = 0;
-    fullscreen_active = 0;
-
-    if (window_handle)
-    {
-        DestroyWindow(window_handle);
-        window_handle = NULL;
+    HollowWinRecord *rec = active_record();
+    if (!rec || !rec->hwnd) {
+        running = 0;
+        return;
     }
+    /* WM_DESTROY removes the record, selects a remaining window (if any) or
+       posts WM_QUIT when the last window closes. */
+    DestroyWindow(rec->hwnd);
 }
 
 HOLLOW_EXPORT int hollow_is_fullscreen(void)
@@ -2638,6 +3202,216 @@ HOLLOW_EXPORT int hollow_clipboard_get_text(char *buffer, int capacity)
     CloseClipboard();
 
     return required;
+}
+
+/* ---------------------------------------------------------
+   Clipboard images (RGBA <-> CF_DIB / PNG)
+--------------------------------------------------------- */
+
+#ifndef CF_DIBV5
+#define CF_DIBV5 17
+#endif
+
+static unsigned char *dib_to_rgba(const unsigned char *dib, int dib_size, int *out_w, int *out_h) {
+    if (!dib || dib_size < 40 || !out_w || !out_h) return NULL;
+    int header_size = 0;
+    memcpy(&header_size, dib, 4);
+    if (header_size < 40 || header_size > dib_size) return NULL;
+    int w = 0, h_raw = 0;
+    unsigned short bpp = 0;
+    unsigned int compression = 0;
+    memcpy(&w, dib + 4, 4);
+    memcpy(&h_raw, dib + 8, 4);
+    memcpy(&bpp, dib + 14, 2);
+    memcpy(&compression, dib + 16, 4);
+    if (w <= 0 || h_raw == 0 || w > HOLLOW_PNG_MAX_DIM) return NULL;
+    int h = h_raw < 0 ? -h_raw : h_raw;
+    if (h <= 0 || h > HOLLOW_PNG_MAX_DIM) return NULL;
+    if (bpp != 24 && bpp != 32) return NULL;
+    if (compression != 0 && compression != 3) return NULL;
+    int top_down = h_raw < 0;
+    long long bytes_needed = (long long)w * h * 4;
+    if (bytes_needed > 256LL * 1024 * 1024) return NULL;
+    int stride = ((w * (int)bpp + 31) / 32) * 4;
+    long long pixel_bytes = (long long)stride * h;
+    if ((long long)header_size + pixel_bytes > (long long)dib_size) return NULL;
+    const unsigned char *pix = dib + header_size;
+    unsigned char *rgba = (unsigned char *)malloc((size_t)bytes_needed);
+    if (!rgba) return NULL;
+    int any_alpha = 0;
+    for (int y = 0; y < h; y++) {
+        int sy = top_down ? y : (h - 1 - y);
+        const unsigned char *src = pix + (size_t)sy * (size_t)stride;
+        unsigned char *dst = rgba + (size_t)y * (size_t)w * 4;
+        for (int x = 0; x < w; x++) {
+            if (bpp == 32) {
+                dst[x * 4 + 0] = src[x * 4 + 2];
+                dst[x * 4 + 1] = src[x * 4 + 1];
+                dst[x * 4 + 2] = src[x * 4 + 0];
+                dst[x * 4 + 3] = src[x * 4 + 3];
+                if (src[x * 4 + 3] != 0) any_alpha = 1;
+            } else {
+                dst[x * 4 + 0] = src[x * 3 + 2];
+                dst[x * 4 + 1] = src[x * 3 + 1];
+                dst[x * 4 + 2] = src[x * 3 + 0];
+                dst[x * 4 + 3] = 255;
+            }
+        }
+    }
+    if (bpp == 32 && !any_alpha) {
+        size_t n = (size_t)w * (size_t)h;
+        for (size_t i = 0; i < n; i++) rgba[i * 4 + 3] = 255;
+    }
+    *out_w = w;
+    *out_h = h;
+    return rgba;
+}
+
+HOLLOW_EXPORT int hollow_clipboard_get_image(int *width, int *height, char *buffer, int capacity) {
+    if (width) *width = 0;
+    if (height) *height = 0;
+    if (!width || !height || !window_handle) return 0;
+    if (!OpenClipboard(window_handle)) return 0;
+
+    int w = 0, h = 0;
+    unsigned char *rgba = NULL;
+
+    UINT png_fmt = RegisterClipboardFormatW(L"PNG");
+    if (png_fmt) {
+        HANDLE hnd = GetClipboardData(png_fmt);
+        if (hnd) {
+            SIZE_T size = GlobalSize(hnd);
+            const unsigned char *data = (const unsigned char *)GlobalLock(hnd);
+            if (data && size > 0) {
+                int cw = 0, ch = 0, comp = 0;
+                unsigned char *dec = stbi_load_from_memory(data, (int)size, &cw, &ch, &comp, 4);
+                if (dec && cw > 0 && ch > 0) {
+                    rgba = dec;
+                    w = cw;
+                    h = ch;
+                } else if (dec) {
+                    stbi_image_free(dec);
+                }
+            }
+            if (data) GlobalUnlock(hnd);
+        }
+    }
+
+    if (!rgba) {
+        UINT formats[2];
+        formats[0] = (UINT)CF_DIBV5;
+        formats[1] = (UINT)CF_DIB;
+        for (int f = 0; f < 2 && !rgba; f++) {
+            HANDLE hnd = GetClipboardData(formats[f]);
+            if (!hnd) continue;
+            SIZE_T size = GlobalSize(hnd);
+            const unsigned char *data = (const unsigned char *)GlobalLock(hnd);
+            if (data && size > 0)
+                rgba = dib_to_rgba(data, (int)size, &w, &h);
+            if (data) GlobalUnlock(hnd);
+        }
+    }
+
+    CloseClipboard();
+    if (!rgba || w <= 0 || h <= 0) {
+        if (rgba) stbi_image_free(rgba);
+        return 0;
+    }
+    long long bytes = (long long)w * h * 4;
+    if (bytes <= 0 || bytes > 0x7fffffffLL) {
+        stbi_image_free(rgba);
+        return 0;
+    }
+    int required = (int)bytes;
+    *width = w;
+    *height = h;
+    if (buffer && capacity >= required)
+        memcpy(buffer, rgba, (size_t)required);
+    stbi_image_free(rgba);
+    return required;
+}
+
+HOLLOW_EXPORT int hollow_clipboard_set_image(int width, int height, const void *rgba) {
+    if (!rgba || width <= 0 || height <= 0 || !window_handle) return 0;
+    if (width > HOLLOW_PNG_MAX_DIM || height > HOLLOW_PNG_MAX_DIM) return 0;
+    long long pixel_bytes = (long long)width * height * 4;
+    if (pixel_bytes <= 0 || pixel_bytes > 64LL * 1024 * 1024) return 0;
+
+    int png_len = 0;
+    unsigned char *png = hollow_encode_png_rgba((const unsigned char *)rgba, width, height, &png_len);
+
+    HGLOBAL dib_mem = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)(40 + pixel_bytes));
+    if (dib_mem) {
+        unsigned char *dib = (unsigned char *)GlobalLock(dib_mem);
+        if (!dib) {
+            GlobalFree(dib_mem);
+            dib_mem = NULL;
+        } else {
+            BITMAPINFOHEADER *hdr = (BITMAPINFOHEADER *)dib;
+            memset(hdr, 0, sizeof(*hdr));
+            hdr->biSize = sizeof(BITMAPINFOHEADER);
+            hdr->biWidth = width;
+            hdr->biHeight = height; /* bottom-up DIB */
+            hdr->biPlanes = 1;
+            hdr->biBitCount = 32;
+            hdr->biCompression = BI_RGB;
+            hdr->biSizeImage = (DWORD)pixel_bytes;
+            unsigned char *dst = dib + sizeof(BITMAPINFOHEADER);
+            const unsigned char *src = (const unsigned char *)rgba;
+            for (int y = 0; y < height; y++) {
+                const unsigned char *row = src + (size_t)(height - 1 - y) * (size_t)width * 4;
+                unsigned char *out = dst + (size_t)y * (size_t)width * 4;
+                for (int x = 0; x < width; x++) {
+                    out[x * 4 + 0] = row[x * 4 + 2];
+                    out[x * 4 + 1] = row[x * 4 + 1];
+                    out[x * 4 + 2] = row[x * 4 + 0];
+                    out[x * 4 + 3] = row[x * 4 + 3];
+                }
+            }
+            GlobalUnlock(dib_mem);
+        }
+    }
+
+    HGLOBAL png_mem = NULL;
+    if (png && png_len > 0) {
+        png_mem = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)png_len);
+        if (png_mem) {
+            void *dst = GlobalLock(png_mem);
+            if (dst) {
+                memcpy(dst, png, (size_t)png_len);
+                GlobalUnlock(png_mem);
+            } else {
+                GlobalFree(png_mem);
+                png_mem = NULL;
+            }
+        }
+    }
+    free(png);
+
+    if (!dib_mem && !png_mem) return 0;
+    if (!OpenClipboard(window_handle)) {
+        if (dib_mem) GlobalFree(dib_mem);
+        if (png_mem) GlobalFree(png_mem);
+        return 0;
+    }
+    int success = 0;
+    if (EmptyClipboard()) {
+        if (dib_mem && SetClipboardData(CF_DIB, dib_mem)) {
+            dib_mem = NULL;
+            success = 1;
+        }
+        if (png_mem) {
+            UINT fmt = RegisterClipboardFormatW(L"PNG");
+            if (fmt && SetClipboardData(fmt, png_mem)) {
+                png_mem = NULL;
+                success = 1;
+            }
+        }
+    }
+    CloseClipboard();
+    if (dib_mem) GlobalFree(dib_mem);
+    if (png_mem) GlobalFree(png_mem);
+    return success;
 }
 
 HOLLOW_EXPORT int hollow_get_refresh_rate(void)

@@ -9,6 +9,7 @@
  */
 import type { HollowNative } from "./host";
 import { useEffect, useState } from "./hooks";
+import { selectActiveWindowNative } from "./window";
 
 let backend: HollowNative | null = null;
 let fullscreenActive = false;
@@ -52,6 +53,7 @@ export function setFullscreen(next: boolean, owner?: string | null): boolean {
   const changed = fullscreenActive !== want || fullscreenOwner !== nextOwner;
   if (fullscreenActive !== want) {
     try {
+      if (backend) selectActiveWindowNative(backend);
       backend?.hollow_set_fullscreen?.(want ? 1 : 0);
     } catch {
       // A failed native switch must not break the in-window fullscreen surface.

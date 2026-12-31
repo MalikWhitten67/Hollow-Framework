@@ -6,7 +6,7 @@ import type { HollowNative } from "./host";
 
 type Native = ReturnType<typeof dlopen<typeof SCHEMA>>;
 
-/** C ABI contract: keep these 83 symbols in sync with Core/hollow.h. */
+/** C ABI contract: keep these 114 symbols in sync with Core/hollow.h. */
 const SCHEMA = {
   hollow_css_reset: { args: [], returns: "void" },
   hollow_css_clear_stylesheets: { args: [], returns: "void" },
@@ -93,6 +93,35 @@ const SCHEMA = {
   hollow_media_set_loop:      { args: ["i32", "i32"], returns: "void" },
   hollow_media_get_status:    { args: ["i32", "ptr", "i32"], returns: "i32" },
   hollow_media_draw:          { args: ["i32", "i32", "i32", "i32", "i32"], returns: "void" },
+  hollow_create_window_ex:    { args: ["i32", "i32", "cstring", "i32", "i32", "i32"], returns: "i32" },
+  hollow_window_select:       { args: ["i32"], returns: "i32" },
+  hollow_window_get_id:       { args: [], returns: "i32" },
+  hollow_window_list:         { args: ["ptr", "i32"], returns: "i32" },
+  hollow_window_set_title:    { args: ["cstring"], returns: "void" },
+  hollow_window_get_title:    { args: ["ptr", "i32"], returns: "i32" },
+  hollow_window_set_size:     { args: ["i32", "i32"], returns: "void" },
+  hollow_window_get_size:     { args: ["ptr", "ptr"], returns: "void" },
+  hollow_window_set_position: { args: ["i32", "i32"], returns: "void" },
+  hollow_window_get_position: { args: ["ptr", "ptr"], returns: "void" },
+  hollow_window_center:       { args: [], returns: "void" },
+  hollow_window_set_min_size: { args: ["i32", "i32"], returns: "void" },
+  hollow_window_set_max_size: { args: ["i32", "i32"], returns: "void" },
+  hollow_window_maximize:     { args: [], returns: "void" },
+  hollow_window_unmaximize:   { args: [], returns: "void" },
+  hollow_window_minimize:     { args: [], returns: "void" },
+  hollow_window_restore:      { args: [], returns: "void" },
+  hollow_window_is_maximized: { args: [], returns: "i32" },
+  hollow_window_is_minimized: { args: [], returns: "i32" },
+  hollow_poll_lifecycle_event: { args: [], returns: "i32" },
+  hollow_enable_file_drop:    { args: ["i32"], returns: "void" },
+  hollow_drop_event_count:    { args: [], returns: "i32" },
+  hollow_drop_file_count:     { args: [], returns: "i32" },
+  hollow_get_drop_file:       { args: ["i32", "ptr", "i32"], returns: "i32" },
+  hollow_get_drop_position:   { args: ["ptr", "ptr"], returns: "void" },
+  hollow_drop_event_pop:      { args: [], returns: "void" },
+  hollow_poll_url:            { args: ["ptr", "i32"], returns: "i32" },
+  hollow_clipboard_get_image: { args: ["ptr", "ptr", "ptr", "i32"], returns: "i32" },
+  hollow_clipboard_set_image: { args: ["i32", "i32", "ptr"], returns: "i32" },
 } as const;
 
 /** Map platform + arch to the compiled native library filename. */
@@ -332,6 +361,79 @@ function toHollowNative(lib: Native): HollowNative {
     const buffer = Buffer.alloc(2048);
     const ok = s.hollow_media_get_status(id, ptr(buffer), buffer.length);
     return ok ? decode(buffer) : null;
+  };
+  flat.hollow_window_list = (capacity = 64): number[] => {
+    const cap = Math.max(1, Math.floor(capacity || 64));
+    const total = s.hollow_window_list(null, 0);
+    const count = Math.max(0, Math.min(total, cap));
+    if (count === 0) return [];
+    const buffer = new Int32Array(count);
+    const written = s.hollow_window_list(ptr(buffer), count);
+    const ids: number[] = [];
+    for (let i = 0; i < Math.min(count, written); i++) ids.push(buffer[i]);
+    return ids;
+  };
+  flat.hollow_window_get_title = (): string => {
+    const probe = Buffer.alloc(1);
+    const required = s.hollow_window_get_title(ptr(probe), 0);
+    if (required <= 0) return "";
+    const buffer = Buffer.alloc(required);
+    s.hollow_window_get_title(ptr(buffer), buffer.length);
+    return buffer.toString("utf8", 0, Math.max(0, required - 1));
+  };
+  flat.hollow_window_get_size = (): { width: number; height: number } => {
+    const width = new Int32Array(1);
+    const height = new Int32Array(1);
+    s.hollow_window_get_size(ptr(width), ptr(height));
+    return { width: width[0], height: height[0] };
+  };
+  flat.hollow_window_get_position = (): { x: number; y: number } => {
+    const x = new Int32Array(1);
+    const y = new Int32Array(1);
+    s.hollow_window_get_position(ptr(x), ptr(y));
+    return { x: x[0], y: y[0] };
+  };
+  flat.hollow_get_drop_file = (index: number): string | null => {
+    const probe = Buffer.alloc(1);
+    const required = s.hollow_get_drop_file(index, ptr(probe), 0);
+    if (required < 0) return null;
+    const buffer = Buffer.alloc(required + 1);
+    const written = s.hollow_get_drop_file(index, ptr(buffer), buffer.length);
+    if (written < 0) return null;
+    return buffer.toString("utf8", 0, Math.min(written, buffer.length));
+  };
+  flat.hollow_get_drop_position = (): { x: number; y: number } => {
+    const x = new Int32Array(1);
+    const y = new Int32Array(1);
+    s.hollow_get_drop_position(ptr(x), ptr(y));
+    return { x: x[0], y: y[0] };
+  };
+  flat.hollow_poll_url = (): string | null => {
+    const probe = Buffer.alloc(1);
+    const required = s.hollow_poll_url(ptr(probe), 0);
+    if (required <= 0) return null;
+    const buffer = Buffer.alloc(required);
+    const written = s.hollow_poll_url(ptr(buffer), buffer.length);
+    if (written <= 0) return null;
+    return buffer.toString("utf8", 0, Math.max(0, written - 1));
+  };
+  flat.hollow_clipboard_get_image = (): { width: number; height: number; rgba: Uint8Array } | null => {
+    const width = new Int32Array(1);
+    const height = new Int32Array(1);
+    const required = s.hollow_clipboard_get_image(ptr(width), ptr(height), null, 0);
+    if (required <= 0 || width[0] <= 0 || height[0] <= 0) return null;
+    const buffer = Buffer.alloc(required);
+    const written = s.hollow_clipboard_get_image(ptr(width), ptr(height), ptr(buffer), required);
+    if (written <= 0) return null;
+    const rgba = new Uint8Array(written);
+    rgba.set(buffer.subarray(0, written));
+    return { width: width[0], height: height[0], rgba };
+  };
+  flat.hollow_clipboard_set_image = (width: number, height: number, rgba: Uint8Array): number => {
+    const bytes = rgba instanceof Uint8Array ? rgba : new Uint8Array(rgba as ArrayBufferLike);
+    if (width <= 0 || height <= 0 || bytes.length < width * height * 4) return 0;
+    const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return s.hollow_clipboard_set_image(width, height, ptr(buffer));
   };
 
   return flat as unknown as HollowNative;

@@ -9,6 +9,7 @@
  *                            the exe's /$bunfs/ filesystem into the cache
  *   - data:image/...;base64  decoded into the cache
  */
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -412,6 +413,102 @@ export function createBunStorageBackend(options: BunStorageBackendOptions = {}):
   };
 }
 
+/** Deep-link URLs passed as command line arguments (myapp://..., https://..., ...). */
+function findLaunchUrls(argv: readonly string[]): string[] {
+  const urls: string[] = [];
+  for (const arg of argv) {
+    if (typeof arg !== "string") continue;
+    const trimmed = arg.trim();
+    if (/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(trimmed)) urls.push(trimmed);
+  }
+  return urls;
+}
+
+function normalizeUrlScheme(scheme: string): string | null {
+  const cleaned = String(scheme ?? "").trim().toLowerCase().replace(/:\/\/?$/, "");
+  return /^[a-z][a-z0-9+.-]*$/.test(cleaned) ? cleaned : null;
+}
+
+function schemeAppName(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(resolve(process.cwd(), "package.json"), "utf8"));
+    const name = pkg?.hollow?.name ?? pkg?.hollow?.appName ?? pkg?.name;
+    if (typeof name === "string" && name.trim()) return name.trim();
+  } catch {
+    // No package.json: fall back to a generic name.
+  }
+  return "Hollow App";
+}
+
+function schemeLaunchCommand(): string {
+  const exe = process.execPath;
+  const entry = process.argv[1];
+  if (entry && /[\\/]bun(\.exe)?$/i.test(exe)) return `"${exe}" "${entry}"`;
+  return `"${exe}"`;
+}
+
+/** Registers a URL scheme with the desktop OS (Windows registry / XDG .desktop entry). */
+function registerBunUrlScheme(schemeInput: string): boolean {
+  const scheme = normalizeUrlScheme(schemeInput);
+  if (!scheme) return false;
+  if (process.platform === "win32") {
+    const key = `HKCU\\Software\\Classes\\${scheme}`;
+    const command = `${schemeLaunchCommand()} "%1"`;
+    const steps: string[][] = [
+      ["add", key, "/ve", "/t", "REG_SZ", "/d", "URL Protocol", "/f"],
+      ["add", `${key}\\DefaultIcon`, "/ve", "/t", "REG_SZ", "/d", `"${process.execPath}",0`, "/f"],
+      ["add", `${key}\\shell\\open\\command`, "/ve", "/t", "REG_SZ", "/d", command, "/f"],
+    ];
+    for (const args of steps) {
+      const result = spawnSync("reg", args, { stdio: "ignore" });
+      if (result.error || result.status !== 0) return false;
+    }
+    return true;
+  }
+  if (process.platform === "linux") {
+    try {
+      const appsDir = join(homedir(), ".local", "share", "applications");
+      mkdirSync(appsDir, { recursive: true });
+      const fileName = `hollow-${scheme}.desktop`;
+      const desktop = [
+        "[Desktop Entry]",
+        "Type=Application",
+        "Version=1.0",
+        `Name=${schemeAppName()}`,
+        `Exec=${schemeLaunchCommand().replace(/%/g, "%%")} %u`,
+        "Terminal=false",
+        "NoDisplay=true",
+        `MimeType=x-scheme-handler/${scheme};`,
+        "",
+      ].join("\n");
+      writeFileSync(join(appsDir, fileName), desktop, "utf8");
+      const result = spawnSync("xdg-mime", ["default", fileName, `x-scheme-handler/${scheme}`], { stdio: "ignore" });
+      return !result.error && result.status === 0;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function unregisterBunUrlScheme(schemeInput: string): boolean {
+  const scheme = normalizeUrlScheme(schemeInput);
+  if (!scheme) return false;
+  if (process.platform === "win32") {
+    const result = spawnSync("reg", ["delete", `HKCU\\Software\\Classes\\${scheme}`, "/f"], { stdio: "ignore" });
+    return !result.error && result.status === 0;
+  }
+  if (process.platform === "linux") {
+    try {
+      unlinkSync(join(homedir(), ".local", "share", "applications", `hollow-${scheme}.desktop`));
+    } catch {
+      // Already removed: treat as success.
+    }
+    return true;
+  }
+  return false;
+}
+
 function parseEnvBool(value: string | undefined): boolean | undefined {
   if (value === undefined) return undefined;
   const normalized = value.trim().toLowerCase();
@@ -446,4 +543,7 @@ setHollowHost({
   storage: createBunStorageBackend(),
   reducedMotion: parseEnvBool(process.env.HOLLOW_REDUCED_MOTION),
   animationScale: parseEnvScale(process.env.HOLLOW_ANIMATION_SCALE),
+  launchUrls: findLaunchUrls(process.argv.slice(1)),
+  registerUrlScheme: registerBunUrlScheme,
+  unregisterUrlScheme: unregisterBunUrlScheme,
 });

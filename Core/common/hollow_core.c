@@ -306,3 +306,309 @@ HOLLOW_EXPORT float hollow_get_scale_factor(void) { return dpi_scale; }
 HOLLOW_EXPORT int hollow_consume_resized(void) {
     int r = resized_flag; resized_flag = 0; return r;
 }
+
+/* ---------------------------------------------------------
+   App lifecycle, drag-and-drop, deep links and multi-window helpers
+--------------------------------------------------------- */
+
+#define HOLLOW_MAX_LIFECYCLE_EVENTS 256
+#define HOLLOW_MAX_DROP_FILES 256
+
+typedef struct HollowLifecycleEvent {
+    int type;
+    int window_id;
+} HollowLifecycleEvent;
+
+static HollowLifecycleEvent lifecycle_events[HOLLOW_MAX_LIFECYCLE_EVENTS];
+static int lifecycle_read = 0;
+static int lifecycle_write = 0;
+static int lifecycle_count = 0;
+
+/* Internal: backends enqueue lifecycle events as they happen. */
+void hollow_platform_push_lifecycle(int type, int window_id) {
+    if (type <= 0 || type > 255 || window_id < 0 || window_id > 0x7FFFFF) return;
+    if (lifecycle_count >= HOLLOW_MAX_LIFECYCLE_EVENTS) {
+        lifecycle_read = (lifecycle_read + 1) % HOLLOW_MAX_LIFECYCLE_EVENTS;
+        lifecycle_count--;
+    }
+    lifecycle_events[lifecycle_write].type = type;
+    lifecycle_events[lifecycle_write].window_id = window_id;
+    lifecycle_write = (lifecycle_write + 1) % HOLLOW_MAX_LIFECYCLE_EVENTS;
+    lifecycle_count++;
+}
+
+HOLLOW_EXPORT int hollow_poll_lifecycle_event(void) {
+    if (lifecycle_count <= 0) return 0;
+    HollowLifecycleEvent ev = lifecycle_events[lifecycle_read];
+    lifecycle_read = (lifecycle_read + 1) % HOLLOW_MAX_LIFECYCLE_EVENTS;
+    lifecycle_count--;
+    return ((ev.window_id & 0xFFFFFF) << 8) | (ev.type & 0xFF);
+}
+
+typedef struct HollowDropBatch {
+    char **files;
+    int count;
+    int x;
+    int y;
+    struct HollowDropBatch *next;
+} HollowDropBatch;
+
+static HollowDropBatch *drop_head = NULL;
+static HollowDropBatch *drop_tail = NULL;
+static int drop_batch_count = 0;
+
+static char *hollow_strdup(const char *src) {
+    if (!src) return NULL;
+    size_t len = strlen(src);
+    char *copy = (char *)malloc(len + 1);
+    if (!copy) return NULL;
+    memcpy(copy, src, len + 1);
+    return copy;
+}
+
+/* Internal: backends push one dropped batch (UTF-8 paths, logical position). */
+void hollow_platform_push_drop(const char **paths, int count, int x, int y) {
+    if (!paths || count <= 0) return;
+    if (count > HOLLOW_MAX_DROP_FILES) count = HOLLOW_MAX_DROP_FILES;
+    HollowDropBatch *batch = (HollowDropBatch *)calloc(1, sizeof(HollowDropBatch));
+    if (!batch) return;
+    batch->files = (char **)calloc((size_t)count, sizeof(char *));
+    if (!batch->files) { free(batch); return; }
+    for (int i = 0; i < count; i++) {
+        if (!paths[i] || !paths[i][0]) continue;
+        char *copy = hollow_strdup(paths[i]);
+        if (copy) batch->files[batch->count++] = copy;
+    }
+    if (batch->count == 0) {
+        free(batch->files);
+        free(batch);
+        return;
+    }
+    batch->x = x;
+    batch->y = y;
+    batch->next = NULL;
+    if (drop_tail) drop_tail->next = batch;
+    else drop_head = batch;
+    drop_tail = batch;
+    drop_batch_count++;
+}
+
+HOLLOW_EXPORT int hollow_drop_event_count(void) {
+    return drop_batch_count;
+}
+
+HOLLOW_EXPORT int hollow_drop_file_count(void) {
+    return drop_head ? drop_head->count : 0;
+}
+
+HOLLOW_EXPORT int hollow_get_drop_file(int index, char *buffer, int capacity) {
+    if (!drop_head || index < 0 || index >= drop_head->count) return -1;
+    const char *path = drop_head->files[index];
+    int len = (int)strlen(path);
+    if (buffer && capacity > 0) {
+        int copy = len < capacity - 1 ? len : capacity - 1;
+        memcpy(buffer, path, (size_t)copy);
+        buffer[copy] = '\0';
+    }
+    return len;
+}
+
+HOLLOW_EXPORT void hollow_get_drop_position(int *x, int *y) {
+    if (x) *x = drop_head ? drop_head->x : 0;
+    if (y) *y = drop_head ? drop_head->y : 0;
+}
+
+HOLLOW_EXPORT void hollow_drop_event_pop(void) {
+    if (!drop_head) return;
+    HollowDropBatch *batch = drop_head;
+    drop_head = batch->next;
+    if (!drop_head) drop_tail = NULL;
+    for (int i = 0; i < batch->count; i++) free(batch->files[i]);
+    free(batch->files);
+    free(batch);
+    if (drop_batch_count > 0) drop_batch_count--;
+}
+
+typedef struct HollowUrlNode {
+    char *url;
+    struct HollowUrlNode *next;
+} HollowUrlNode;
+
+static HollowUrlNode *url_head = NULL;
+static HollowUrlNode *url_tail = NULL;
+
+/* Internal: backends enqueue an incoming deep-link URL. */
+void hollow_platform_push_url(const char *url) {
+    if (!url || !*url) return;
+    HollowUrlNode *node = (HollowUrlNode *)calloc(1, sizeof(HollowUrlNode));
+    if (!node) return;
+    node->url = hollow_strdup(url);
+    if (!node->url) { free(node); return; }
+    if (url_tail) url_tail->next = node;
+    else url_head = node;
+    url_tail = node;
+}
+
+HOLLOW_EXPORT int hollow_poll_url(char *buffer, int capacity) {
+    if (!url_head) return 0;
+    const char *url = url_head->url;
+    int required = (int)strlen(url) + 1;
+    if (!buffer || capacity < required) return required;
+    memcpy(buffer, url, (size_t)required);
+    HollowUrlNode *node = url_head;
+    url_head = node->next;
+    if (!url_head) url_tail = NULL;
+    free(node->url);
+    free(node);
+    return required;
+}
+
+/* Internal: save/restore the shared paint command queue so backends can keep
+   one command buffer per OS window and swap it when the active window
+   changes. */
+HollowCommand *hollow_cmd_save(int *out_count) {
+    int n = command_count;
+    HollowCommand *copy = NULL;
+    if (n > 0) {
+        copy = (HollowCommand *)malloc((size_t)n * sizeof(HollowCommand));
+        if (copy) memcpy(copy, commands, (size_t)n * sizeof(HollowCommand));
+        else n = 0;
+    }
+    if (out_count) *out_count = n;
+    return copy;
+}
+
+void hollow_cmd_restore(const HollowCommand *src, int count) {
+    if (count < 0) count = 0;
+    if (count > MAX_COMMANDS) count = MAX_COMMANDS;
+    if (count > 0 && src) {
+        if (count > command_cap) {
+            HollowCommand *grown = (HollowCommand *)realloc(
+                commands, (size_t)count * sizeof(HollowCommand));
+            if (!grown) { command_count = 0; return; }
+            commands = grown;
+            command_cap = count;
+        }
+        memcpy(commands, src, (size_t)count * sizeof(HollowCommand));
+        command_count = count;
+    } else {
+        command_count = 0;
+    }
+    transform_active = 0;
+    transform_matrix[0] = 1.0f; transform_matrix[1] = 0.0f; transform_matrix[2] = 0.0f;
+    transform_matrix[3] = 1.0f; transform_matrix[4] = 0.0f; transform_matrix[5] = 0.0f;
+}
+
+/* ---------------------------------------------------------
+   Minimal RGBA PNG encoder (stored deflate blocks) shared by the
+   clipboard-image implementations. Returns a malloc'd PNG file
+   (free with free()) or NULL, and writes the byte length to out_len.
+--------------------------------------------------------- */
+
+static unsigned int hollow_png_crc32(const unsigned char *data, int len) {
+    unsigned int crc = 0xFFFFFFFFu;
+    for (int i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int k = 0; k < 8; k++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+
+static unsigned int hollow_png_adler32(const unsigned char *data, int len) {
+    unsigned int a = 1, b = 0;
+    for (int i = 0; i < len; i++) {
+        a = (a + data[i]) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    return (b << 16) | a;
+}
+
+static void hollow_png_put_be32(unsigned char *p, unsigned int v) {
+    p[0] = (unsigned char)(v >> 24);
+    p[1] = (unsigned char)(v >> 16);
+    p[2] = (unsigned char)(v >> 8);
+    p[3] = (unsigned char)v;
+}
+
+static int hollow_png_write_chunk(unsigned char *out, int pos, const char type[4],
+                                  const unsigned char *data, int len) {
+    hollow_png_put_be32(out + pos, (unsigned int)len);
+    memcpy(out + pos + 4, type, 4);
+    if (len > 0 && data) memcpy(out + pos + 8, data, (size_t)len);
+    unsigned int crc = hollow_png_crc32(out + pos + 4, len + 4);
+    hollow_png_put_be32(out + pos + 8 + len, crc);
+    return pos + 12 + len;
+}
+
+#define HOLLOW_PNG_MAX_DIM 32768
+
+unsigned char *hollow_encode_png_rgba(const unsigned char *rgba, int width, int height, int *out_len) {
+    if (out_len) *out_len = 0;
+    if (!rgba || width <= 0 || height <= 0 ||
+        width > HOLLOW_PNG_MAX_DIM || height > HOLLOW_PNG_MAX_DIM)
+        return NULL;
+    long long row_bytes = (long long)width * 4 + 1;
+    long long raw_ll = row_bytes * (long long)height;
+    if (raw_ll <= 0 || raw_ll > 256LL * 1024 * 1024) return NULL;
+    int raw_len = (int)raw_ll;
+    int blocks = (raw_len + 65534) / 65535;
+    int idat_len = 2 + raw_len + blocks * 5 + 4;
+    int total = 8 + 25 + 12 + idat_len + 12;
+    unsigned char *out = (unsigned char *)malloc((size_t)total);
+    if (!out) return NULL;
+    unsigned char *raw = (unsigned char *)malloc((size_t)raw_len);
+    unsigned char *idat = (unsigned char *)malloc((size_t)idat_len);
+    if (!raw || !idat) {
+        free(raw);
+        free(idat);
+        free(out);
+        return NULL;
+    }
+    for (int y = 0; y < height; y++) {
+        unsigned char *dst = raw + (size_t)y * (size_t)row_bytes;
+        dst[0] = 0;
+        memcpy(dst + 1, rgba + (size_t)y * (size_t)width * 4, (size_t)width * 4);
+    }
+    static const unsigned char sig[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+    memcpy(out, sig, 8);
+    int pos = 8;
+    unsigned char ihdr[13];
+    hollow_png_put_be32(ihdr, (unsigned int)width);
+    hollow_png_put_be32(ihdr + 4, (unsigned int)height);
+    ihdr[8] = 8;  /* bit depth */
+    ihdr[9] = 6;  /* RGBA */
+    ihdr[10] = 0; /* deflate */
+    ihdr[11] = 0; /* filter */
+    ihdr[12] = 0; /* no interlace */
+    pos = hollow_png_write_chunk(out, pos, "IHDR", ihdr, 13);
+
+    int ip = 0;
+    idat[ip++] = 0x78;
+    idat[ip++] = 0x01;
+    int off = 0;
+    while (off < raw_len) {
+        int chunk = raw_len - off;
+        if (chunk > 65535) chunk = 65535;
+        int final_block = (off + chunk >= raw_len);
+        idat[ip++] = (unsigned char)(final_block ? 1 : 0);
+        idat[ip++] = (unsigned char)(chunk & 0xFF);
+        idat[ip++] = (unsigned char)((chunk >> 8) & 0xFF);
+        int nlen = (~chunk) & 0xFFFF;
+        idat[ip++] = (unsigned char)(nlen & 0xFF);
+        idat[ip++] = (unsigned char)((nlen >> 8) & 0xFF);
+        memcpy(idat + ip, raw + off, (size_t)chunk);
+        ip += chunk;
+        off += chunk;
+    }
+    hollow_png_put_be32(idat + ip, hollow_png_adler32(raw, raw_len));
+    ip += 4;
+    pos = hollow_png_write_chunk(out, pos, "IDAT", idat, ip);
+    pos = hollow_png_write_chunk(out, pos, "IEND", NULL, 0);
+    free(idat);
+    free(raw);
+    if (out_len) *out_len = pos;
+    return out;
+}
+
+

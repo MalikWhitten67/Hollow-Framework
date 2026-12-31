@@ -52,7 +52,7 @@
         <span><b>15</b> sections</span>
         <span><b>3</b> backends</span>
         <span><b>1</b> inline app</span>
-        <span><b>85</b> ABI symbols</span>
+        <span><b>114</b> ABI symbols</span>
       </div>
     </div>
   </section>
@@ -124,7 +124,7 @@ bun run demo</code></pre>
         <p><code>bun run build</code> compiles the native backend into <code>Core/build/</code> and emits a single-file executable into <code>dist/</code> with the native library embedded (on Linux it auto-installs missing X11/Cairo/GTK 3/GStreamer development packages and GStreamer runtime codec plugins through the system package manager, prompting for sudo when needed). <code>bun run demo</code> opens the showcase window directly with Bun. For hot reload, use <code>bun run dev</code> instead.</p>
 
         <div class="callout">
-          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 358 tests across 25 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
+          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 380 tests across 26 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
         </div>
 
         <p>Next: see <a href="#architecture">how the pieces fit</a>, or jump straight to the <a href="#inline-app">inline app demo</a>. The full props-and-examples listing lives in the <a href="components.html">component reference</a>.</p>
@@ -139,7 +139,7 @@ bun run demo</code></pre>
         <div class="flow" aria-label="Render pipeline">
           <span class="flow-step">app TSX</span><span class="flow-arrow" aria-hidden="true">&rarr;</span>
           <span class="flow-step">Hollow runtime</span><span class="flow-arrow" aria-hidden="true">&rarr;</span>
-          <span class="flow-step hot">85 hollow_* calls</span><span class="flow-arrow" aria-hidden="true">&rarr;</span>
+          <span class="flow-step hot">114 hollow_* calls</span><span class="flow-arrow" aria-hidden="true">&rarr;</span>
           <span class="flow-step">C backend</span><span class="flow-arrow" aria-hidden="true">&rarr;</span>
           <span class="flow-step">OS surface</span>
         </div>
@@ -163,7 +163,7 @@ bun run demo</code></pre>
           <div class="arch-card">
             <span class="num">04 / submit</span>
             <h4>Native bridge</h4>
-            <p><code>runtime/native-renderer.ts</code> serializes commands and clips through the 85-symbol ABI. The C core queues them and pumps events; each backend rasterizes and returns input.</p>
+            <p><code>runtime/native-renderer.ts</code> serializes commands and clips through the 114-symbol ABI. The C core queues them and pumps events; each backend rasterizes and returns input.</p>
           </div>
         </div>
 
@@ -176,7 +176,7 @@ bun run demo</code></pre>
             <tbody>
               <tr><td>TypeScript runtime</td><td><code>runtime/</code></td><td>Components, hooks, layout, text wrapping, events, hit testing, inspector, devtools, storage facade.</td></tr>
               <tr><td>Shared C core</td><td><code>Core/common/</code></td><td>CSS engine, command/input queues, clip + transform state, kinetic scroll state, commands for every backend.</td></tr>
-              <tr><td>Desktop bridge</td><td><code>runtime/native-bun.ts</code></td><td>Loads <code>hollow.dll</code> or <code>libhollow-linux-&lt;arch&gt;.so</code> with Bun FFI; its <code>SCHEMA</code> mirrors all 85 ABI symbols.</td></tr>
+              <tr><td>Desktop bridge</td><td><code>runtime/native-bun.ts</code></td><td>Loads <code>hollow.dll</code> or <code>libhollow-linux-&lt;arch&gt;.so</code> with Bun FFI; its <code>SCHEMA</code> mirrors all 114 ABI symbols.</td></tr>
               <tr><td>Backends</td><td><code>Core/win32/</code>, <code>Core/linux/</code>, <code>Core/android/</code></td><td>Window, event loop, drawing, clipboard, dialogs, media and other platform services.</td></tr>
               <tr><td>Android bridge</td><td><code>Core/quickjs/</code> + <code>Core/android/android_jni.c</code></td><td>QuickJS executes the bundled app and calls <code>__hollowNative</code>; JNI hands work to the Java shell and NDK backend.</td></tr>
             </tbody>
@@ -265,7 +265,7 @@ bun run demo</code></pre>
                 <code>WM_LBUTTONDOWN &rarr; hollow_poll_events &rarr; dispatchClick &rarr; setState &rarr; requestRender &rarr; renderFrame &rarr; hollow_* draw calls</code>
               </div>
               <ul class="backend-facts">
-                <li><b>Bridge.</b> The runtime loads <code>hollow.dll</code> through Bun FFI. <code>SCHEMA</code> in <code>runtime/native-bun.ts</code> requests all 85 <code>hollow_*</code> functions.</li>
+                <li><b>Bridge.</b> The runtime loads <code>hollow.dll</code> through Bun FFI. <code>SCHEMA</code> in <code>runtime/native-bun.ts</code> requests all 114 <code>hollow_*</code> functions.</li>
                 <li><b>Paint.</b> GDI handles the common commands; GDI+ draws antialiased rounded rectangles, translucent colours, transforms, layered rounded shadows and alpha images.</li>
                 <li><b>Input.</b> Win32 messages are drained by <code>hollow_poll_events</code>. Key and text events use the shared encoding that Linux also follows.</li>
                 <li><b>Platform.</b> Media Foundation plays audio and video (video is silent); file dialogs, notifications and the tray icon use Win32; storage writes JSON files under <code>%APPDATA%\Hollow\&lt;App&gt;</code>.</li>
@@ -311,7 +311,7 @@ bun run demo</code></pre>
                 <code>MotionEvent &rarr; HollowView &rarr; JNI &rarr; hollow_poll_events &rarr; dispatchClick &rarr; setState &rarr; requestRender &rarr; renderFrame &rarr; hollow_* draw calls</code>
               </div>
               <ul class="backend-facts">
-                <li><b>Bridge.</b> There is no Bun on the device. <code>bun run build:android</code> bundles app and runtime into one IIFE; embedded QuickJS runs it and installs <code>__hollowNative</code> with wrappers for all 85 ABI calls.</li>
+                <li><b>Bridge.</b> There is no Bun on the device. <code>bun run build:android</code> bundles app and runtime into one IIFE; embedded QuickJS runs it and installs <code>__hollowNative</code> with wrappers for all 114 ABI calls.</li>
                 <li><b>Paint.</b> <code>android.c</code> locks <code>ANativeWindow</code> RGBA_8888 buffers and software-renders rects, gradients, roundrects, transforms, clips and shadows. Text uses a 5x7 bitmap font, so keep app strings ASCII.</li>
                 <li><b>Input.</b> <code>HollowView</code> (a <code>SurfaceView</code>) forwards touch, hardware keys and IME into JNI; <code>Choreographer</code> pumps frames through <code>MainActivity</code>.</li>
                 <li><b>Limits on device.</b> Images are not decoded, media reports unsupported, storage stays in memory for the session, and the QuickJS host has no <code>fetch</code>.</li>
@@ -443,7 +443,7 @@ bun run dev</code></pre>
               <tr><td><code>bun run build:android</code></td><td>Generates <code>build/android/</code> from the Gradle template, bundles the app and runtime for QuickJS into <code>assets/hollow-app.js</code>, and runs <code>gradle assembleDebug</code> when Gradle is available.</td></tr>
               <tr><td><code>bun run package</code></td><td>Builds desktop installers: NSIS and MSI on Windows, <code>.deb</code> and AppImage on Linux. Missing tools are installed automatically (<code>--no-install-tools</code> or <code>HOLLOW_NO_INSTALL_TOOLS=1</code> skips that; <code>--install-tools</code> is still accepted and also accepts the WiX EULA). Flags: <code>--target</code>, <code>--format</code>, <code>--arch</code>, <code>--skip-build</code>, <code>--no-install-tools</code>, <code>--app-root</code>, <code>--name</code>, <code>--version</code>.</td></tr>
               <tr><td><code>bun run typecheck</code></td><td>Runs <code>tsc --noEmit</code> over the project.</td></tr>
-              <tr><td><code>bun run test</code></td><td>Runs 358 tests across 25 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
+              <tr><td><code>bun run test</code></td><td>Runs 380 tests across 26 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
               <tr><td><code>bun run create-app &lt;folder&gt;</code></td><td>Scaffolds a new app folder. Options: <code>--template</code>, <code>--name</code>, <code>--hollow</code>, <code>--force</code>, <code>--no-install</code>.</td></tr>
               <tr><td><code>hollow &lt;command&gt;</code></td><td>Installed CLI bin. Commands: <code>dev</code>, <code>build</code>, <code>build:android</code>, <code>package</code>, <code>create</code>, <code>--version</code>, <code>--help</code>. <code>dev</code>, <code>build</code> and <code>package</code> accept <code>--app-root=&lt;dir&gt;</code>.</td></tr>
             </tbody>
@@ -468,7 +468,7 @@ index.ts              package entry
 runtime/              shared TypeScript runtime
   components/         53-entry component library, Router, SplitPane, media, motion
   styling/theme.tsx   light/dark tokens, ThemeProvider, useTheme, mergeTheme
-  native-bun.ts       Bun FFI bridge + 85-symbol SCHEMA + embedded library extraction
+  native-bun.ts       Bun FFI bridge + 114-symbol SCHEMA + embedded library extraction
   host-bun.ts         host services: storage backend, clipboard, dialogs, media
   host-quickjs.ts     host implementation for Android
   layout.ts           text wrapping, flex rows/columns, RTL, overlays, fixed positioning
@@ -476,7 +476,7 @@ runtime/              shared TypeScript runtime
   events.ts           hit testing, hover chain, clicks, keyboard, wheel
   motion.ts           paint-stage tracks, FLIP layout motion, preferences
 Core/
-  hollow.h            the 85-symbol C ABI
+  hollow.h            the 114-symbol C ABI
   common/             hollow_core.c + hollow_css.c, #included by every backend
   win32/              windows.c (GDI / GDI+) + windows_media.c
   linux/              linux.c (X11 + Cairo) + linux_media.c (optional GStreamer 1.0)
@@ -484,7 +484,7 @@ Core/
   quickjs/            QuickJS host + hollow_quickjs.c bridge + vendored QuickJS
 scripts/              build.ts, dev.ts, cli.ts, create-app.ts, installers.ts
 demo/app.tsx          one demo app for Windows, Linux and Android
-test/                 358 tests, stub backend, CSS native harness
+test/                 380 tests, stub backend, CSS native harness
 docs-md/              DESKTOP.md, ANDROID-POC.md, CSS-COMPATIBILITY.md
 docs/                 this static site: index.html, components.html, guides.html, assets/</code></pre>
         </div>
@@ -862,7 +862,7 @@ export function SavedNote() {
       <section class="guide-section" id="native">
         <span class="kicker">// 12 &middot; native layer</span>
         <h2>The native layer and the ABI</h2>
-        <p class="lead">The boundary between TypeScript and C is exactly 85 <code>hollow_*</code> functions declared in <code>Core/hollow.h</code>. The newest are <code>hollow_register_font</code> and <code>hollow_set_font_family</code> for custom font loading.</p>
+        <p class="lead">The boundary between TypeScript and C is exactly 114 <code>hollow_*</code> functions declared in <code>Core/hollow.h</code>. The newest group covers multiple windows and window controls, lifecycle events, drag-and-drop files, deep-link URLs and clipboard images.</p>
 
         <div class="table-wrap">
           <table>
@@ -872,13 +872,13 @@ export function SavedNote() {
               <tr><td><strong>Linux</strong></td><td><code>Core/linux/linux.c</code>, <code>linux_media.c</code></td><td>X11 + Cairo, optional GTK 3 + GIO, GStreamer 1.0</td><td>Bun FFI. Cairo drawing, X11 clipboard, native GTK 3 file/folder dialogs, D-Bus notifications, GStreamer 1.0 audio/video (no FFmpeg CLI). Without GTK 3 dialogs and notifications return unavailable; without GStreamer media reports an install hint.</td></tr>
               <tr><td><strong>Android POC</strong></td><td><code>Core/android/android.c</code>, <code>android_jni.c</code>, <code>CMakeLists.txt</code></td><td>NDK software rasterizer into <code>ANativeWindow</code></td><td>QuickJS instead of Bun. <code>SurfaceView</code> input via JNI; bundled APK assets extracted to <code>files/hollow-assets</code>; PNG/JPEG/GIF/BMP/WebP images decoded through stb_image with an LRU cache (clip/alpha/transforms); custom TTF/OTF fonts through stb_truetype.</td></tr>
               <tr><td><strong>QuickJS bridge</strong></td><td><code>Core/quickjs/hollow_quickjs.c</code></td><td>JS host glue</td><td>Installs <code>__hollowNative</code> wrappers for the ABI and <code>__hollowHost</code> (<code>platform</code>, timers, <code>log</code>, <code>now</code>, and the Android asset/cache helpers <code>resolvePath</code>, <code>readFileBase64</code>, <code>writeCacheFile</code>, <code>deleteFile</code>, <code>clearCacheFiles</code>).</td></tr>
-              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 85 symbols so the 358 tests run without a native library.</td></tr>
+              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 114 symbols so the 380 tests run without a native library.</td></tr>
             </tbody>
           </table>
         </div>
 
         <h3>One ABI, no exceptions</h3>
-        <p><code>Core/hollow.h</code>, the <code>SCHEMA</code> in <code>runtime/native-bun.ts</code>, <code>windows.c</code>, <code>linux.c</code>, <code>android.c</code>, the QuickJS bridge and the stub backend must all export the same 85 symbols. <code>windows.c</code>, <code>linux.c</code> and <code>android.c</code> each <code>#include</code> <code>hollow_core.c</code> and <code>hollow_css.c</code>; a backend never redefines core exports.</p>
+        <p><code>Core/hollow.h</code>, the <code>SCHEMA</code> in <code>runtime/native-bun.ts</code>, <code>windows.c</code>, <code>linux.c</code>, <code>android.c</code>, the QuickJS bridge and the stub backend must all export the same 114 symbols. <code>windows.c</code>, <code>linux.c</code> and <code>android.c</code> each <code>#include</code> <code>hollow_core.c</code> and <code>hollow_css.c</code>; a backend never redefines core exports.</p>
 
         <h3>Adding a native function</h3>
         <ol class="step-list">
@@ -890,7 +890,7 @@ export function SavedNote() {
         </ol>
 
         <div class="callout warn">
-          <p><strong>Breaking the ABI breaks every target.</strong> A missing export makes the library fail to load at startup, and a changed signature corrupts calls silently. Treat the 85-symbol list as append-only.</p>
+          <p><strong>Breaking the ABI breaks every target.</strong> A missing export makes the library fail to load at startup, and a changed signature corrupts calls silently. Treat the 114-symbol list as append-only.</p>
         </div>
 
         <h3>Compile checks</h3>
@@ -1015,7 +1015,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           </div>
           <div class="kv">
             <h4>Native test coverage</h4>
-            <p>The 358 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux and Android drawing paths still need manual verification on real machines.</p>
+            <p>The 380 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux and Android drawing paths still need manual verification on real machines.</p>
           </div>
           <div class="kv">
             <h4>Video and media</h4>
@@ -1089,8 +1089,8 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
       </div>
     </div>
     <div class="footer-bottom">
-      <span>Hollow v0.3.0 &middot; early pre-alpha</span>
-      <span>85 ABI symbols &middot; 358 tests &middot; Windows / Linux / Android</span>
+      <span>Hollow v0.4.0 &middot; early pre-alpha</span>
+      <span>114 ABI symbols &middot; 380 tests &middot; Windows / Linux / Android</span>
     </div>
   </div>
 </footer>
