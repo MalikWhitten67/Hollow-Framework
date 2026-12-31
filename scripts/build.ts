@@ -872,6 +872,11 @@ function buildDesktop(target: DesktopTarget, project: Project): void {
     `--target=${bunTarget}`,
     "--outfile",
     outfile,
+    // Embed a source map in the executable so stack traces from the packaged
+    // app point at the original .ts/.tsx files instead of Bun's internal
+    // "/$bunfs/root/..." paths. Bun also writes a "<outfile>.map" sidecar
+    // even for inline maps; it is removed below so dist/ stays one file.
+    "--sourcemap=inline",
   ];
   if (useAot) compileArgs.push("--aot");
   if (useTrim) compileArgs.push("--trim");
@@ -923,6 +928,9 @@ function buildDesktop(target: DesktopTarget, project: Project): void {
       "  Run `bun build --compile` by hand to see the full Bun error.",
     ]);
   }
+  // Bun 1.5 writes a sidecar even with `--sourcemap=inline`; the map is already
+  // embedded in the executable, so remove the extra file.
+  rmSync(outfile + ".map", { force: true });
 
   if (target === "win32" && hideConsole) {
     // Bun's --windows-hide-console marks the exe as a Windows GUI binary (PE
@@ -949,6 +957,7 @@ function buildDesktop(target: DesktopTarget, project: Project): void {
       useTrim ? ", trimmed" : ""
     }`,
   );
+  console.log("  maps:   inline source map (stack traces point at the original .ts/.tsx files)");
   if (target === "win32") {
     console.log(
       hideConsole

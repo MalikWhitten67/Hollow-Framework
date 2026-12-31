@@ -20,6 +20,7 @@ import { discardPendingHostRefs, setPendingHostRefs, type HostRefEntry } from ".
 import { discardPendingEffects } from "./hooks";
 import { setInspectorRenderTree } from "./inspector";
 import { reportDiagnostic } from "./devtools";
+import { validateHostProps } from "./validate";
 
 export interface RenderNode {
   type: string;
@@ -178,6 +179,7 @@ function resolve(child: HollowChild, path: string): (RenderNode | string | numbe
   const ref = cleanProps.ref;
   delete cleanProps.ref;
   cleanProps.__hollowPath = identity;
+  validateHostProps(type, cleanProps, identity);
   if (ref !== null && ref !== undefined && pendingHostRefs) {
     pendingHostRefs.push({
       path: identity,

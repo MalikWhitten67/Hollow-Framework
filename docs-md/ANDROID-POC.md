@@ -191,7 +191,7 @@ Verified in this workspace (Linux):
   `Core/macos/macos.m` (export list only), `Core/quickjs/hollow_quickjs.c` and
   `test/quickjs_stub_backend.c` were syntax/compile-checked; the Linux and stub
   builds define all 124 `hollow_*` symbols. `Core/macos/macos.m` has not been
-  compiled (no Cocoa SDK here). `bun test` (406 tests across 27 files) covers the
+  compiled (no Cocoa SDK here). `bun test` (430 tests across 30 files) covers the
   JS side of appearance events, monitors, fs, fetch, native modules, the Back
   hook, the async picker, the soft keyboard and the QuickJS host bridges
   against in-memory stubs.

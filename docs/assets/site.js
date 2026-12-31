@@ -392,7 +392,215 @@
     });
   }
 
-  window.addEventListener("hashchange", function () { revealHashTarget(false); });
+  window.addEventListener("hashchange", function () { revealHashTarget(false); revealApiHash(false); });
+
+  /* ---------- API reference renderer (api.html) ---------- */
+
+  var API = window.HOLLOW_API && Array.isArray(window.HOLLOW_API.entries) ? window.HOLLOW_API : null;
+  var apiListEl = doc.getElementById("api-list");
+  var apiSearchInput = doc.getElementById("api-search");
+  var apiSearchMeta = doc.getElementById("api-search-meta");
+  var apiSidebarEl = doc.getElementById("api-sidebar");
+  var apiEmptyEl = doc.getElementById("api-no-results");
+  var apiCards = [];
+  var apiSections = [];
+
+  function inlineCode(text) {
+    return esc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
+  }
+
+  function apiCodeBlock(label, code, source) {
+    return '<div class="comp-block-label">' + esc(label) + '</div>' +
+      '<div class="code-block api-code"><div class="code-label"><span>' + esc(source || "typescript") + '</span><button class="copy-btn" type="button" data-copy>copy</button></div>' +
+      '<pre><code>' + esc(code) + '</code></pre></div>';
+  }
+
+  function apiMembersTable(entry) {
+    var members = Array.isArray(entry.members) ? entry.members : [];
+    if (!members.length) return "";
+    var rows = members.map(function (m) {
+      return '<tr>' +
+        '<td class="pl-name"><code>' + esc(m.name) + (m.optional ? "?" : "") + '</code></td>' +
+        '<td class="pl-type"><code>' + esc(m.type || "unknown") + '</code></td>' +
+        '<td class="pl-desc">' + (m.description ? inlineCode(m.description) : "") + '</td>' +
+      '</tr>';
+    }).join("");
+    return '<div class="comp-block-label">Members</div>' +
+      '<div class="table-wrap"><table class="props">' +
+        '<thead><tr><th>Name</th><th>Type</th><th>Description</th></tr></thead>' +
+        '<tbody>' + rows + '</tbody>' +
+      '</table></div>';
+  }
+
+  function apiSearchText(entry) {
+    var parts = [
+      entry.id, entry.name, entry.kind, entry.group, entry.module, entry.aliasOf || "",
+      entry.summary || "", entry.signature || "", entry.typeText || ""
+    ];
+    var members = Array.isArray(entry.members) ? entry.members : [];
+    for (var i = 0; i < members.length; i++) {
+      parts.push(members[i].name, members[i].type, members[i].description || "");
+    }
+    return parts.join(" ").toLowerCase();
+  }
+
+  function renderApiCard(entry) {
+    var kind = esc(entry.kind || "variable");
+    var typeOnly = entry.kind === "interface" || entry.kind === "type";
+    var decls = "";
+    if (entry.signature) decls += apiCodeBlock("Signature", entry.signature, entry.module);
+    if (entry.typeText && entry.typeText !== entry.signature) decls += apiCodeBlock("Type", entry.typeText, entry.module);
+    if (!decls && !(Array.isArray(entry.members) && entry.members.length)) {
+      decls += apiCodeBlock("Declaration", "export declare const " + entry.name + ": unknown;", entry.module);
+    }
+    var notes = "";
+    if (entry.aliasOf) {
+      notes += '<p class="api-note">Alias of <a href="#' + esc(entry.aliasOf) + '"><code>' + esc(entry.aliasOf) + '</code></a>.</p>';
+    }
+    if (entry.deprecated) notes += '<p class="api-note api-deprecated">Deprecated — avoid it in new code.</p>';
+    var summary = entry.summary
+      ? inlineCode(entry.summary)
+      : '<span class="muted">No description in the source declarations yet — see the signature below.</span>';
+    return '<article class="component-card api-card" id="' + esc(entry.id) + '" data-api-entry="' + esc(entry.id) + '" data-search="' + esc(apiSearchText(entry)) + '">' +
+      '<div class="comp-head">' +
+        '<h3>' + esc(entry.name) + ' <span class="kind-badge ' + kind + '">' + kind + '</span></h3>' +
+        '<a class="anchor-btn" href="#' + esc(entry.id) + '" aria-label="Link to ' + esc(entry.name) + '" title="Copyable link to this export">#</a>' +
+      '</div>' +
+      '<p class="comp-summary">' + summary + '</p>' +
+      '<div class="import-line"><span class="kw">import</span> ' + (typeOnly ? '<span class="kw">type</span> ' : '') + '{ ' + esc(entry.name) + ' } <span class="kw">from</span> <span class="str">"@vaderjs/hollow"</span>;</div>' +
+      notes + decls + apiMembersTable(entry) +
+    '</article>';
+  }
+
+  function renderApi() {
+    if (!API || !apiListEl) return;
+    var groups = Array.isArray(API.groups) ? API.groups : [];
+    var entries = Array.isArray(API.entries) ? API.entries : [];
+    var html = "";
+    var sideHtml = '<div class="side-group"><div class="side-title">Groups</div>';
+    groups.forEach(function (group) {
+      var inGroup = entries.filter(function (e) { return e.group === group.id; });
+      html += '<section class="cat-section api-section" id="group-' + esc(group.id) + '" data-api-section="' + esc(group.id) + '">' +
+        '<div class="cat-heading">' +
+          '<h2>' + group.name + '</h2>' +
+          '<span class="cat-count">' + inGroup.length + '</span>' +
+          '<p>' + (group.blurb || "") + '</p>' +
+        '</div>' +
+        inGroup.map(renderApiCard).join("") +
+      '</section>';
+      sideHtml += '<a class="side-link" href="#group-' + esc(group.id) + '" data-api-link="' + esc(group.id) + '">' +
+        '<span>' + group.name + '</span><span class="side-count">' + inGroup.length + '</span></a>';
+    });
+    sideHtml += '</div>';
+    sideHtml += '<div class="side-group"><div class="side-title">More</div>' +
+      '<a class="side-link" href="components.html"><span>Component reference</span></a>' +
+      '<a class="side-link" href="guides.html"><span>Guides</span></a>' +
+      '<a class="side-link" href="index.html"><span>Overview</span></a></div>';
+    apiListEl.innerHTML = html;
+    if (apiSidebarEl) apiSidebarEl.innerHTML = sideHtml;
+    apiCards = Array.prototype.slice.call(apiListEl.querySelectorAll(".api-card"));
+    apiSections = Array.prototype.slice.call(apiListEl.querySelectorAll(".api-section"));
+    var totalEls = doc.querySelectorAll("[data-api-total]");
+    for (var t = 0; t < totalEls.length; t++) totalEls[t].textContent = String(apiCards.length);
+    var groupEls = doc.querySelectorAll("[data-api-groups]");
+    for (var g = 0; g < groupEls.length; g++) groupEls[g].textContent = String(apiSections.length);
+    if (apiSearchMeta) {
+      apiSearchMeta.innerHTML = '<b>' + apiCards.length + '</b> exports · <b>' + apiSections.length + '</b> groups — search by name, kind, signature, member or description';
+    }
+    if (apiSidebarEl) {
+      spy.sectionPrefix = "group-";
+      spy.links = Array.prototype.slice.call(doc.querySelectorAll("[data-api-link]"));
+      spy.sectionId = function (section) { return section.id; };
+      spy.linkId = function (link) { return link.getAttribute("data-api-link"); };
+      spy.observe(apiSections);
+    }
+  }
+
+  function applyApiFilter() {
+    if (!apiSearchInput || !API) return;
+    var query = apiSearchInput.value.trim().toLowerCase();
+    var terms = query.split(/\s+/).filter(Boolean);
+    var shown = 0;
+    for (var i = 0; i < apiCards.length; i++) {
+      var hay = apiCards[i].getAttribute("data-search") || "";
+      var ok = true;
+      for (var j = 0; j < terms.length; j++) {
+        if (hay.indexOf(terms[j]) === -1) { ok = false; break; }
+      }
+      apiCards[i].classList.toggle("hidden", !ok);
+      if (ok) shown++;
+    }
+    for (var s = 0; s < apiSections.length; s++) {
+      var visible = apiSections[s].querySelector(".api-card:not(.hidden)");
+      apiSections[s].classList.toggle("hidden", !visible);
+    }
+    if (apiEmptyEl) {
+      apiEmptyEl.classList.toggle("show", Boolean(query) && shown === 0);
+      var q = apiEmptyEl.querySelector("[data-empty-query]");
+      if (q) q.textContent = query;
+    }
+    if (apiSearchMeta) {
+      if (query) {
+        apiSearchMeta.innerHTML = 'Showing <b>' + shown + '</b> of <b>' + apiCards.length + '</b> exports for “' + esc(query) + '”';
+      } else {
+        apiSearchMeta.innerHTML = '<b>' + apiCards.length + '</b> exports · <b>' + apiSections.length + '</b> groups — search by name, kind, signature, member or description';
+      }
+    }
+    if (!query) revealApiHash(true);
+  }
+
+  function clearApiSearch() {
+    if (!apiSearchInput || !apiSearchInput.value) return;
+    apiSearchInput.value = "";
+    applyApiFilter();
+  }
+
+  if (apiSearchInput) {
+    apiSearchInput.addEventListener("input", applyApiFilter);
+    apiSearchInput.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && apiSearchInput.value) {
+        event.preventDefault();
+        clearApiSearch();
+      }
+    });
+  }
+
+  doc.addEventListener("keydown", function (event) {
+    if (!apiSearchInput) return;
+    var target = event.target;
+    var typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+    if (event.key === "/" && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      apiSearchInput.focus();
+      apiSearchInput.select();
+    } else if ((event.ctrlKey || event.metaKey) && (event.key === "k" || event.key === "K")) {
+      event.preventDefault();
+      apiSearchInput.focus();
+      apiSearchInput.select();
+    }
+  });
+
+  function revealApiHash(force) {
+    if (!apiListEl || !apiCards.length) return;
+    var hash = window.location.hash ? window.location.hash.slice(1) : "";
+    if (!hash) return;
+    var id;
+    try { id = decodeURIComponent(hash); } catch (e) { id = hash; }
+    var el = doc.getElementById(id);
+    if (!el) return;
+    if (!el.classList.contains("api-card") && !el.classList.contains("api-section")) return;
+    if (el.classList.contains("hidden")) {
+      if (apiSearchInput && apiSearchInput.value) {
+        apiSearchInput.value = "";
+        applyApiFilter();
+      }
+    }
+    if (force === true) return;
+    window.requestAnimationFrame(function () {
+      try { el.scrollIntoView({ block: "start", behavior: "instant" }); }
+      catch (e) { el.scrollIntoView(true); }
+    });
+  }
 
   /* ---------- Inline app walkthrough (guides.html) ---------- */
 
@@ -586,6 +794,9 @@
 
   renderReference();
   applyFilter();
+  renderApi();
+  applyApiFilter();
   initAppDemo();
   revealHashTarget(false);
+  revealApiHash(false);
 })();

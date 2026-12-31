@@ -24,6 +24,7 @@
       <a class="nav-link" href="index.html">overview</a>
       <a class="nav-link" href="components.html">components</a>
       <a class="nav-link" href="guides.html" aria-current="page">guides</a>
+      <a class="nav-link" href="api.html">api</a>
     </nav>
     <div class="nav-actions">
       <a class="repo-link" href="../README.md" title="Project README">
@@ -124,7 +125,7 @@ bun run demo</code></pre>
         <p><code>bun run build</code> compiles the native backend into <code>Core/build/</code> and emits a single-file executable into <code>dist/</code> with the native library embedded (on Linux it auto-installs missing X11/Cairo/GTK 3/GStreamer development packages and GStreamer runtime codec plugins through the system package manager, prompting for sudo when needed). <code>bun run demo</code> opens the showcase window directly with Bun. For hot reload, use <code>bun run dev</code> instead.</p>
 
         <div class="callout">
-          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 406 tests across 27 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
+          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 430 tests across 30 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
         </div>
 
         <p>Next: see <a href="#architecture">how the pieces fit</a>, or jump straight to the <a href="#inline-app">inline app demo</a>. The full props-and-examples listing lives in the <a href="components.html">component reference</a>.</p>
@@ -443,7 +444,7 @@ bun run dev</code></pre>
               <tr><td><code>bun run build:android</code></td><td>Generates <code>build/android/</code> from the Gradle template, bundles the app and runtime for QuickJS into <code>assets/hollow-app.js</code>, and runs <code>gradle assembleDebug</code> when Gradle is available.</td></tr>
               <tr><td><code>bun run package</code></td><td>Builds desktop installers: NSIS and MSI on Windows, <code>.deb</code> and AppImage on Linux. Missing tools are installed automatically (<code>--no-install-tools</code> or <code>HOLLOW_NO_INSTALL_TOOLS=1</code> skips that; <code>--install-tools</code> is still accepted and also accepts the WiX EULA). Flags: <code>--target</code>, <code>--format</code>, <code>--arch</code>, <code>--skip-build</code>, <code>--no-install-tools</code>, <code>--app-root</code>, <code>--name</code>, <code>--version</code>.</td></tr>
               <tr><td><code>bun run typecheck</code></td><td>Runs <code>tsc --noEmit</code> over the project.</td></tr>
-              <tr><td><code>bun run test</code></td><td>Runs 406 tests across 27 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
+              <tr><td><code>bun run test</code></td><td>Runs 430 tests across 30 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
               <tr><td><code>bun run create-app &lt;folder&gt;</code></td><td>Scaffolds a new app folder. Options: <code>--template</code>, <code>--name</code>, <code>--hollow</code>, <code>--force</code>, <code>--no-install</code>.</td></tr>
               <tr><td><code>hollow &lt;command&gt;</code></td><td>Installed CLI bin. Commands: <code>dev</code>, <code>build</code>, <code>build:android</code>, <code>package</code>, <code>create</code>, <code>--version</code>, <code>--help</code>. <code>dev</code>, <code>build</code> and <code>package</code> accept <code>--app-root=&lt;dir&gt;</code>.</td></tr>
             </tbody>
@@ -484,7 +485,7 @@ Core/
   quickjs/            QuickJS host + hollow_quickjs.c bridge + vendored QuickJS
 scripts/              build.ts, dev.ts, cli.ts, create-app.ts, installers.ts
 demo/app.tsx          one demo app for Windows, Linux and Android
-test/                 406 tests, stub backend, CSS native harness
+test/                 430 tests, stub backend, CSS native harness
 docs-md/              DESKTOP.md, ANDROID-POC.md, CSS-COMPATIBILITY.md
 docs/                 this static site: index.html, components.html, guides.html, assets/</code></pre>
         </div>
@@ -873,7 +874,7 @@ export function SavedNote() {
               <tr><td><strong>Android POC</strong></td><td><code>Core/android/android.c</code>, <code>android_jni.c</code>, <code>CMakeLists.txt</code></td><td>NDK software rasterizer into <code>ANativeWindow</code></td><td>QuickJS instead of Bun. <code>SurfaceView</code> input via JNI; bundled APK assets extracted to <code>files/hollow-assets</code>; PNG/JPEG/GIF/BMP/WebP images decoded through stb_image with an LRU cache (clip/alpha/transforms); custom TTF/OTF fonts through stb_truetype.</td></tr>
               <tr><td><strong>macOS</strong></td><td><code>Core/macos/macos.m</code></td><td>AppKit + CoreGraphics (MRC, <code>-fno-objc-arc</code>)</td><td>Bun FFI on macOS. Windows, input, clipboard, menus/dialogs, notifications, status-item tray, monitors, theme, native plugins and media fallback; compiled with <code>bun run build --platform=darwin</code>.</td></tr>
               <tr><td><strong>QuickJS bridge</strong></td><td><code>Core/quickjs/hollow_quickjs.c</code></td><td>JS host glue</td><td>Installs <code>__hollowNative</code> wrappers for the ABI and <code>__hollowHost</code> (<code>platform</code>, timers, <code>log</code>, <code>now</code>, the Android asset/cache helpers <code>resolvePath</code>, <code>readFileBase64</code>, <code>writeCacheFile</code>, <code>deleteFile</code>, <code>clearCacheFiles</code>, plus <code>fsPaths</code>/<code>fsReadBase64</code>/<code>fsWriteBase64</code>/<code>fsStat</code>/<code>fsList</code>/<code>fsMkdir</code>/<code>fsRemove</code>/<code>fsRename</code>, <code>httpRequest</code> and <code>callNative</code>).</td></tr>
-              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 124 symbols so the 406 tests run without a native library.</td></tr>
+              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 124 symbols so the 430 tests run without a native library.</td></tr>
             </tbody>
           </table>
         </div>
@@ -931,6 +932,18 @@ export function SavedNote() {
         <h3>Diagnostics and frame stats</h3>
         <p><code>runtime/devtools.ts</code> keeps a deduplicated ring of up to 100 diagnostics (with repeat counts), reported by the runtime and available to app code through <code>reportDiagnostic(level, source, message)</code>. Frame timings are recorded per frame (render, layout, paint, total, command count, host node count, component renders) and summarised over the last 120 frames. Read or reset them with <code>getDiagnostics()</code>, <code>clearDiagnostics()</code>, <code>formatDiagnostics()</code>, <code>getDevToolsStats()</code>, <code>getComponentRenderCounts()</code>, <code>resetDevTools()</code>, <code>formatDevToolsReport()</code> and <code>createDebugOverlayController()</code>.</p>
 
+        <h3>Actionable runtime diagnostics</h3>
+        <p><code>runtime/validate.ts</code> checks rendered trees and layout results every frame and reports through the same diagnostics ring, so problems show up in <code>getDiagnostics()</code>, the F3 HUD and the error overlay instead of failing silently. The checks cover three sources:</p>
+        <ul>
+          <li><code>props</code> &mdash; invalid or misspelled component props and node attributes, with a "did you mean" suggestion based on edit distance and known aliases.</li>
+          <li><code>style</code> &mdash; unsupported style keys and malformed values (kebab-case and camelCase spellings are recognised, as are one-to-four-value length shorthands).</li>
+          <li><code>layout</code> &mdash; content overflowing a fixed-size or clipping box, including column children that cannot shrink; hidden ancestors are skipped.</li>
+        </ul>
+        <p>Repeated reports of the same message are collapsed into one entry with a count, and app code can add its own reports with <code>reportDiagnostic()</code>.</p>
+
+        <h3>Readable stack traces and source maps</h3>
+        <p>Packaged builds embed an inline source map (<code>--sourcemap=inline</code> in <code>scripts/build.ts</code>), so production stack traces point at your original files. <code>runtime/stack-trace.ts</code> normalises Bun's embedded-bundle paths (<code>B:/~BUN/root/</code>, <code>C:\~BUN\root\</code>, <code>/$bunfs/root/</code>) to <code>bundle/...</code>, decodes <code>file:///</code> URLs, drops generated build-entry frames and can hide framework internals with <code>hideInternalFrames</code>. <code>normalizeStack()</code> caps long traces at <code>STACK_FRAME_LIMIT</code> frames and keeps non-frame lines intact. The error overlay's <code>describeError()</code> and the crash logger's <code>formatError()</code> both use it, so what you see on screen and in the log matches.</p>
+
         <h3>Crash logs</h3>
         <p>The generated desktop build entry imports the crash logger before anything else. Uncaught exceptions and unhandled rejections are written to:</p>
         <ul>
@@ -939,6 +952,9 @@ export function SavedNote() {
           <li>Linux: <code>$XDG_STATE_HOME/hollow/logs/&lt;App&gt;.log</code></li>
         </ul>
         <p>Set <code>HOLLOW_LOG_FILE</code> to override the location. After logging, the process exits with code 1.</p>
+
+        <h3>Generated API reference</h3>
+        <p>The <a href="api.html">API reference</a> is built from the exported TypeScript declarations of <code>runtime/api.ts</code> by <code>scripts/api-docs.ts</code> (<code>bun run api:docs</code>). It writes <code>docs/api.html</code> and <code>docs/assets/api-data.js</code> (read by the static docs site, no build step at runtime), grouping all exports into components, core, forms &amp; routing, layout, styling, motion, windows, platform and devtools, with signatures, type members and JSDoc summaries. Run <code>bun run api:docs</code> after changing public exports; <code>test/api-docs.test.ts</code> fails if the committed data or page drifts from the generator output.</p>
       </section>
 
       <!-- ============================================================ -->
@@ -1016,7 +1032,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           </div>
           <div class="kv">
             <h4>Native test coverage</h4>
-            <p>The 406 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux, macOS and Android drawing paths still need manual verification on real machines.</p>
+            <p>The 430 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux, macOS and Android drawing paths still need manual verification on real machines.</p>
           </div>
           <div class="kv">
             <h4>Video and media</h4>
@@ -1038,6 +1054,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
 
         <h3>Where to go next</h3>
         <ul>
+          <li><a href="api.html">API reference</a> for every value and type exported from <code>@vaderjs/hollow</code>, generated from the TypeScript declarations.</li>
           <li><a href="../README.md">README.md</a> for the complete feature list, roadmap checkboxes and detailed notes.</li>
           <li><a href="../docs-md/DESKTOP.md">docs-md/DESKTOP.md</a> for Windows/Linux build details and prerequisites.</li>
           <li><a href="../docs-md/ANDROID-POC.md">docs-md/ANDROID-POC.md</a> for the Android proof of concept and its verification notes.</li>
@@ -1070,6 +1087,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           <h4>Docs</h4>
           <a href="index.html">Overview</a>
           <a href="components.html">Component reference</a>
+          <a href="api.html">API reference</a>
           <a href="guides.html">Guides</a>
           <a href="guides.html#limitations">Limitations</a>
         </div>
@@ -1090,8 +1108,8 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
       </div>
     </div>
     <div class="footer-bottom">
-      <span>Hollow v0.5.0 &middot; early pre-alpha</span>
-      <span>124 ABI symbols &middot; 406 tests &middot; Windows / Linux / macOS / Android</span>
+      <span>Hollow v0.6.0 &middot; early pre-alpha</span>
+      <span>124 ABI symbols &middot; 430 tests &middot; Windows / Linux / macOS / Android</span>
     </div>
   </div>
 </footer>

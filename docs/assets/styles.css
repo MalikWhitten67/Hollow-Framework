@@ -1188,6 +1188,10 @@ code, pre, kbd { font-family: var(--font-mono); }
 }
 .kind-badge.hook, .kind-badge.function { color: var(--accent-text); border-color: var(--accent-border); background: var(--accent-soft); }
 .kind-badge.module { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.kind-badge.component { color: var(--on-accent); border-color: var(--accent); background: var(--accent); }
+.kind-badge.interface, .kind-badge.type { color: var(--accent-text); border-color: var(--accent-border); background: var(--accent-soft); }
+.kind-badge.class { color: var(--success); border-color: color-mix(in srgb, var(--success) 45%, transparent); background: color-mix(in srgb, var(--success) 12%, transparent); }
+.kind-badge.constant, .kind-badge.variable { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 .anchor-btn {
   flex: none;
   width: 30px;
@@ -1257,6 +1261,10 @@ table.props td:first-child { white-space: nowrap; }
 table.props td code { background: transparent; padding: 0; font-size: 0.76rem; color: var(--text); font-weight: 600; }
 table.props td.pl-type code, table.props td.pl-default code { color: var(--accent-text); font-weight: 500; }
 table.props td.pl-type { white-space: normal; min-width: 150px; }
+
+.api-note { margin: 0 0 14px; font-size: 0.78rem; line-height: 1.7; color: var(--muted); }
+.api-note code { font-size: 0.9em; }
+.api-note.api-deprecated { color: var(--danger); }
 
 .comp-notes { margin: 16px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 7px; }
 .comp-notes li { position: relative; padding-left: 22px; font-size: 0.82rem; line-height: 1.7; color: var(--muted); }

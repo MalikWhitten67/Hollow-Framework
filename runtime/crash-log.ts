@@ -18,6 +18,7 @@
 import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { normalizeStack } from "./stack-trace";
 
 const MAX_LOG_BYTES = 256 * 1024;
 
@@ -66,8 +67,15 @@ export function crashLogPath(appName: string = executableName()): string {
 }
 
 export function formatError(value: unknown): string {
-  if (value instanceof Error) return value.stack || `${value.name}: ${value.message}`;
-  if (typeof value === "string") return value;
+  if (value instanceof Error) {
+    const text = value.stack || `${value.name}: ${value.message}`;
+    return normalizeStack(text, { hideInternalFrames: true });
+  }
+  if (typeof value === "string") return normalizeStack(value, { hideInternalFrames: true });
+  if (typeof value === "object" && value !== null) {
+    const stack = (value as { stack?: unknown }).stack;
+    if (typeof stack === "string") return normalizeStack(stack, { hideInternalFrames: true });
+  }
   try {
     return JSON.stringify(value) ?? String(value);
   } catch {

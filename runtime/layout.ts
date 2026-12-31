@@ -5,6 +5,7 @@ import { setScrollContainerMetrics, retainScrollContainers, getViewportHeight, g
 import { isOverlayNode } from "./stacking";
 import type { HollowKeyEvent, HollowTextInputEvent } from "./keyboard";
 import { setLayoutTree } from "./refs";
+import { reportLayoutOverflow } from "./validate";
 
 export type CursorType =
   | "default"
@@ -1319,6 +1320,7 @@ export function calculateLayout(
     cursorY += layout.height;
   }
   placeOverlaysInViewport(result);
+  reportLayoutOverflow(result);
   const activeScrollIds = new Set<string>();
   const registerScrollContainers = (items: LayoutNode[]) => {
     for (const item of items) {

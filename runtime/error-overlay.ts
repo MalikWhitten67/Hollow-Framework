@@ -10,6 +10,7 @@
  */
 import type { PaintCommand } from "./paint";
 import { measureText } from "./measure";
+import { normalizeStack } from "./stack-trace";
 
 export const ERROR_OVERLAY_TITLE = "Hollow runtime error";
 export const ERROR_OVERLAY_HINT = "The window recovers on the next successful render.";
@@ -27,12 +28,15 @@ function safeStringify(value: unknown): string {
   }
 }
 
-/** Turns any thrown value into a message and a stack-like block of text. */
+/** Turns any thrown value into a message and a readable stack-like block of text. */
 export function describeError(error: unknown): ErrorDetails {
   if (error instanceof Error) {
     const name = error.name || "Error";
     const message = error.message ? `${name}: ${error.message}` : name;
-    return { message, stack: error.stack || message };
+    const stack = error.stack
+      ? normalizeStack(error.stack, { hideInternalFrames: true })
+      : message;
+    return { message, stack };
   }
   if (typeof error === "object" && error !== null) {
     let compact = "";
@@ -43,7 +47,7 @@ export function describeError(error: unknown): ErrorDetails {
     }
     const text = safeStringify(error);
     const message = compact || text.replace(/\s+/g, " ").trim();
-    return { message: message || "Unknown error", stack: text };
+    return { message: message || "Unknown error", stack: normalizeStack(text, { hideInternalFrames: true }) };
   }
   return { message: String(error), stack: String(error) };
 }

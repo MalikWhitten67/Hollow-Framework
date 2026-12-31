@@ -362,6 +362,13 @@ export {
 } from "./error-overlay";
 export type { ErrorDetails } from "./error-overlay";
 
+export {
+  STACK_FRAME_LIMIT,
+  normalizeStack,
+  normalizeStackPath,
+} from "./stack-trace";
+export type { NormalizeStackOptions } from "./stack-trace";
+
 export type {
   HollowKeyEvent,
   HollowTextInputEvent,

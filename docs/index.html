@@ -32,6 +32,7 @@
       <a class="nav-link" href="index.html" aria-current="page">overview</a>
       <a class="nav-link" href="components.html">components</a>
       <a class="nav-link" href="guides.html">guides</a>
+      <a class="nav-link" href="api.html">api</a>
     </nav>
     <div class="nav-actions">
       <a class="repo-link" href="../README.md" title="Project README">
@@ -138,10 +139,10 @@
                   </g>
                 </svg>
                 <span>Start building</span>
-                <span class="gem-chip">v0.5.0</span>
+                <span class="gem-chip">v0.6.0</span>
               </a>
               <a class="text-link" href="components.html">component reference <span aria-hidden="true">&#8599;</span></a>
-              <span class="cta-count"><b data-total-components>53</b> entries &middot; <b>124</b> abi symbols &middot; <b>406</b> tests</span>
+              <span class="cta-count"><b data-total-components>53</b> entries &middot; <b>124</b> abi symbols &middot; <b>430</b> tests</span>
             </div>
           </div>
         </div>
@@ -264,7 +265,7 @@
           <p><span class="stamp">no chromium</span> no webview, no electron, no browser engine inside your window.</p>
           <p><span class="stamp">124 symbols</span> one c abi shared by the windows, linux, macos and android backends &mdash; nothing renamed, nothing dropped.</p>
           <p><span class="stamp">~50 mb</span> single-file trimmed aot executable, measured on linux x64 with bun 1.5.0.</p>
-          <p><span class="stamp">406 tests</span> across 27 files on a stub backend &mdash; no native library needed to run them.</p>
+          <p><span class="stamp">430 tests</span> across 30 files on a stub backend &mdash; no native library needed to run them.</p>
         </div>
 
         <div class="stat-panel" data-tabs>
@@ -345,47 +346,47 @@
               <div class="metric-row best">
                 <span class="metric-name">platform, windows &amp; devtools</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">96</span>
-                <span class="metric-ratio">24%</span>
+                <span class="metric-val">120</span>
+                <span class="metric-ratio">28%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">css, layout &amp; transforms</span>
-                <span class="metric-bar"><i class="metric-fill" style="--w:83%"></i></span>
+                <span class="metric-bar"><i class="metric-fill" style="--w:67%"></i></span>
                 <span class="metric-val">80</span>
-                <span class="metric-ratio">20%</span>
+                <span class="metric-ratio">19%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">components, forms &amp; data</span>
-                <span class="metric-bar"><i class="metric-fill" style="--w:77%"></i></span>
+                <span class="metric-bar"><i class="metric-fill" style="--w:62%"></i></span>
                 <span class="metric-val">74</span>
-                <span class="metric-ratio">18%</span>
+                <span class="metric-ratio">17%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">framework core</span>
-                <span class="metric-bar"><i class="metric-fill" style="--w:64%"></i></span>
+                <span class="metric-bar"><i class="metric-fill" style="--w:51%"></i></span>
                 <span class="metric-val">61</span>
-                <span class="metric-ratio">15%</span>
+                <span class="metric-ratio">14%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">media &amp; fullscreen</span>
-                <span class="metric-bar"><i class="metric-fill" style="--w:39%"></i></span>
+                <span class="metric-bar"><i class="metric-fill" style="--w:31%"></i></span>
                 <span class="metric-val">37</span>
                 <span class="metric-ratio">9%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">storage</span>
-                <span class="metric-bar"><i class="metric-fill" style="--w:31%"></i></span>
+                <span class="metric-bar"><i class="metric-fill" style="--w:25%"></i></span>
                 <span class="metric-val">30</span>
                 <span class="metric-ratio">7%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">fonts, SVG &amp; images</span>
-                <span class="metric-bar"><i class="metric-fill" style="--w:29%"></i></span>
+                <span class="metric-bar"><i class="metric-fill" style="--w:23%"></i></span>
                 <span class="metric-val">28</span>
-                <span class="metric-ratio">7%</span>
+                <span class="metric-ratio">6%</span>
               </div>
             </div>
-            <p class="metric-note"><b>406 tests across 27 files</b> on a stub backend &mdash; no native library needed to run them. bars show tests per area; the highlighted row is the largest group. css/layout/transforms = 80 (45 css features, 25 transforms, 10 rounded clips); components = 74; framework core = 61; platform/tools/devtools/windows = 96 (72 platform/tooling/devtools incl. 2 installer packaging and 22 section G appearance/display/fs/fetch/native-module/picker/keyboard tests, plus 24 windows/lifecycle/deep links/dnd); media = 37; storage = 30; fonts, SVG &amp; images = 28 (6 font plumbing, 15 images/SVG/decoders, 7 QuickJS host/fs/fetch/modules).</p>
+            <p class="metric-note"><b>430 tests across 30 files</b> on a stub backend &mdash; no native library needed to run them. bars show tests per area; the highlighted row is the largest group. css/layout/transforms = 80 (45 css features, 25 transforms, 10 rounded clips); components = 74; framework core = 61; platform/tools/devtools/windows = 120 (98 platform/tooling/devtools incl. 2 installer packaging, 22 section G appearance/display/fs/fetch/native-module/picker/keyboard tests, 10 runtime validation diagnostics, 8 readable stack traces and 6 generated API reference tests, plus 22 windows/lifecycle/deep links/dnd); media = 37; storage = 30; fonts, SVG &amp; images = 28 (6 font plumbing, 15 images/SVG/decoders, 7 QuickJS host/fs/fetch/modules).</p>
           </div>
         </div>
       </div>
@@ -432,7 +433,7 @@
           <div class="feature">
             <span class="feature-num">06 / debug</span>
             <h3>Dev loop built in</h3>
-            <p>hot reload that keeps your window, an in-window error overlay, an f12 component and layout inspector, an f3 performance hud and crash logs on disk.</p>
+            <p>hot reload that keeps your window, an in-window error overlay, an f12 component and layout inspector, an f3 performance hud, actionable prop / style / overflow diagnostics, source-mapped readable stack traces and crash logs on disk.</p>
           </div>
         </div>
       </div>
@@ -576,6 +577,7 @@ bun run dev</code></pre>
           <h4>Docs</h4>
           <a href="index.html">Overview</a>
           <a href="components.html">Component reference</a>
+          <a href="api.html">API reference</a>
           <a href="guides.html">Guides</a>
           <a href="guides.html#limitations">Limitations</a>
         </div>
@@ -596,8 +598,8 @@ bun run dev</code></pre>
       </div>
     </div>
     <div class="footer-bottom">
-      <span>Hollow v0.5.0 &middot; early pre-alpha</span>
-      <span>124 ABI symbols &middot; 406 tests &middot; Windows / Linux / macOS / Android</span>
+      <span>Hollow v0.6.0 &middot; early pre-alpha</span>
+      <span>124 ABI symbols &middot; 430 tests &middot; Windows / Linux / macOS / Android</span>
     </div>
   </div>
 </footer>

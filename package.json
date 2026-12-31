@@ -1,6 +1,6 @@
 {
   "name": "@vaderjs/hollow",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A native desktop UI runtime for Bun and TypeScript.",
   "type": "module",
   "main": "./index.ts",
@@ -37,6 +37,7 @@
     "create-hollow-app": "./scripts/create-app.ts"
   },
   "scripts": {
+    "api:docs": "bun run scripts/api-docs.ts",
     "build": "bun run scripts/build.ts",
     "build:android": "bun run scripts/build.ts --platform=android",
     "create-app": "bun run scripts/create-app.ts",

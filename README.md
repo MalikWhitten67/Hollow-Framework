@@ -343,9 +343,9 @@ Keyed list rules: give each sibling item a stable `key` from its data identity. 
 - [x] Hot reload / fast refresh for app code: `bun run dev` rebuilds the app bundle and swaps the root into the live window (component state resets; runtime files need a restart).
 - [x] Component and layout inspector.
 - [x] Project scaffolding CLI (`create-hollow-app`): `bun run create-app <folder>` (or `hollow create`) scaffolds a runnable starter app wired to the `hollow` CLI (`hollow dev`, `hollow build`).
-- [ ] Actionable runtime diagnostics for invalid props, unsupported styles, and layout overflow.
-- [ ] Source maps and readable stack traces in packaged builds.
-- [ ] API reference generated from exported TypeScript types.
+- [x] Actionable runtime diagnostics for invalid props, unsupported styles, and layout overflow: `runtime/validate.ts` checks rendered nodes and layout results every frame and reports suggestions through `reportDiagnostic` (sources `props`, `style`, `layout`), surfaced in `getDiagnostics()`, the F3 HUD and the error overlay.
+- [x] Source maps and readable stack traces in packaged builds: `bun run build` embeds an inline source map, and `runtime/stack-trace.ts` (`normalizeStack`, `normalizeStackPath`, `hideInternalFrames`, `STACK_FRAME_LIMIT`) turns Bun's embedded bundle paths into readable frames for the error overlay and crash log.
+- [x] API reference generated from exported TypeScript types: `bun run api:docs` runs `scripts/api-docs.ts` over `runtime/api.ts` to write `docs/api.html` and `docs/assets/api-data.js`, covering every export with signatures, members and JSDoc summaries.
 
 ### I. Accessibility
 
