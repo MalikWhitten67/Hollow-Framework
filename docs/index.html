@@ -509,7 +509,7 @@
           <div class="step">
             <div class="step-info">
               <div class="step-head"><span class="step-num">01</span><h3>Install the toolchain</h3></div>
-              <p>Bun 1.1+ plus a C compiler: MinGW-w64 GCC on Windows, or gcc with the X11, Cairo and GTK 3 development headers on Linux (GTK 3 adds native dialogs and notifications; GStreamer 1.0 headers add audio/video). On Linux, <code>bun run build</code> auto-installs missing build packages with the system package manager.</p>
+              <p>Bun 1.1+ plus a C compiler: MinGW-w64 GCC on Windows, or gcc with the X11, Cairo and GTK 3 development headers on Linux (GTK 3 adds native dialogs and notifications; GStreamer 1.0 headers add audio/video). On Linux, <code>bun run build</code> auto-installs missing build packages and GStreamer runtime codec plugins with the system package manager.</p>
             </div>
             <div class="code-block">
               <div class="code-label"><span>terminal</span><button class="copy-btn" type="button" data-copy>copy</button></div>
@@ -519,7 +519,7 @@
           <div class="step">
             <div class="step-info">
               <div class="step-head"><span class="step-num">02</span><h3>Build &amp; run the demo</h3></div>
-              <p><code>bun run build</code> compiles the native backend and a single-file executable into <code>dist/</code> (Linux installs missing X11/Cairo/GTK&nbsp;3/GStreamer dev packages automatically; pass <code>--no-install-deps</code> to skip); <code>bun run demo</code> opens the showcase window directly.</p>
+              <p><code>bun run build</code> compiles the native backend and a single-file executable into <code>dist/</code> (Linux installs missing X11/Cairo/GTK&nbsp;3/GStreamer dev packages and GStreamer runtime codec plugins automatically; pass <code>--no-install-deps</code> to skip); <code>bun run demo</code> opens the showcase window directly.</p>
             </div>
             <div class="code-block">
               <div class="code-label"><span>terminal</span><button class="copy-btn" type="button" data-copy>copy</button></div>

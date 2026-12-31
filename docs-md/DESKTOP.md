@@ -43,18 +43,28 @@ sudo pacman -S gcc libx11 cairo gtk3 gstreamer gst-plugins-base pkgconf
 `gstreamer-1.0` and `gstreamer-app-1.0`. When any are missing on Linux it
 auto-installs the packages above with the system package manager (`apt-get`,
 `dnf`, `pacman` or `zypper`), prompting for the sudo password in a terminal
-or using passwordless sudo when available. Pass `--no-install-deps` or set
-`HOLLOW_NO_INSTALL_DEPS=1` to print the install commands instead of running
-them. GTK 3 + GIO enable native dialogs and notifications; GStreamer 1.0
-enables audio/video playback. Without GTK 3 those parts compile as stubs that
-report unavailable; without GStreamer the media functions compile to an error
-player that asks for the GStreamer runtime packages.
+or using passwordless sudo when available. It then checks the GStreamer plugin
+directory for `libgstisomp4.so`, `libgstsoup.so` and `libgstlibav.so` and
+installs the runtime codec packages when they are missing
+(`gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly
+gstreamer1.0-libav` on Debian/Ubuntu; `gstreamer1-plugins-good
+gstreamer1-plugins-bad-free` on Fedora, where `gstreamer1-libav` comes from
+RPM Fusion). That runtime step is best-effort: if a package is unavailable the
+build still succeeds and prints the install command. Pass `--no-install-deps`
+or set `HOLLOW_NO_INSTALL_DEPS=1` to print the install commands instead of
+running them. GTK 3 + GIO enable native dialogs and notifications; GStreamer
+1.0 enables audio/video playback. Without GTK 3 those parts compile as stubs
+that report unavailable; without GStreamer the media functions compile to an
+error player that asks for the GStreamer runtime packages.
 
 At run time GStreamer playback needs the GStreamer runtime libraries and the
 plugins for the codecs in use; on Debian/Ubuntu install
 `libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good`
-(plus `gstreamer1.0-libav` for H.264/AAC and similar formats). No FFmpeg
-CLI tools are needed.
+(plus `gstreamer1.0-plugins-bad` for adaptive streaming and
+`gstreamer1.0-libav` for H.264/AAC and similar formats). When a decoder or
+element is missing, `<Audio>`/`<Video>` name the missing plug-in (for example
+`Missing GStreamer plug-in: H.264 (High Profile) decoder, MPEG-4 AAC decoder`)
+followed by the package install hint. No FFmpeg CLI tools are needed.
 
 ## 2. Build and run
 
@@ -343,9 +353,9 @@ Likewise `pkg-config gstreamer-1.0 gstreamer-app-1.0` adds
 `-DHOLLOW_HAVE_GSTREAMER` and the GStreamer flags; without them Linux media
 playback compiles to an error player and the build prints a note about
 installing `libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` /
-`gstreamer1-devel gstreamer1-plugins-base-devel`. Missing dev packages are
-auto-installed before the compile is attempted unless `--no-install-deps` or
-`HOLLOW_NO_INSTALL_DEPS=1` is set.
+`gstreamer1-devel gstreamer1-plugins-base-devel`. Missing dev packages and
+missing GStreamer runtime codec plugins are auto-installed before the compile
+is attempted unless `--no-install-deps` or `HOLLOW_NO_INSTALL_DEPS=1` is set.
 On arm64 Linux the output name is `libhollow-linux-aarch64.so`.
 
 ## 3. What each backend supports
@@ -645,8 +655,15 @@ Notes on the Windows file dialogs, notifications and tray:
 - Linux media shows `Linux media playback requires GStreamer 1.0...` — the
   backend was built without GStreamer headers, or GStreamer failed to start.
   Install the dev packages, rebuild, and make sure the GStreamer runtime
-  packages and plugins for your media formats are installed. A source that
-  exists but cannot be decoded reports the GStreamer error message instead.
+  packages are installed.
+- Linux media shows `Missing GStreamer plug-in: ...` — the GStreamer runtime is
+  present but a decoder or element for that format is missing. The message
+  names the missing plug-in(s) (for example `H.264 (High Profile) decoder` and
+  `MPEG-4 AAC decoder` for MP4) and includes the install hint. On Debian/Ubuntu
+  run `sudo apt install gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+  gstreamer1.0-plugins-ugly gstreamer1.0-libav`; `bun run build` installs
+  these automatically when it detects the missing plugins. Other playback
+  failures report GStreamer's own error message.
 - `Could not locate Hollow native library ...` — run `bun run build` from the
   repository root, or point `HOLLOW_LIB` at the built library.
 - `Hollow: cannot open X display` — the Linux backend needs an X11 display
@@ -726,16 +743,20 @@ Verified in the Linux workspace:
   no-GStreamer build compiles clean and its player reports `state: error` with
   the GStreamer install hint. The `-DHOLLOW_HAVE_GSTREAMER` build (compiled
   `-Wall -Wextra` against GStreamer 1.28.2 headers, linked to the 1.24.2
-  runtime libraries) passed a 9-part harness: VP8 WebM video frames drawn into
+  runtime libraries) passed a 10-part harness: VP8 WebM video frames drawn into
   an X11 window (960x540, XGetImage confirmed the frame replaced the background),
   pause with stable position, paused seek, resume, volume/mute/loop reflection,
   stop/play from stopped, end-of-stream and replay from ended, loop wrap,
   `start_time` paused preview at 1.25 s with a frame, destroy while playing, a
   3 s WAV audio-only play/seek/end, a video+audio WebM trailer (640x272, audio
-  sink active, position advancing), and an invalid source reporting
-  `state: error` with the GStreamer message. The 11 media exports and all 95
-  `hollow_*` exports are present in both builds. Not yet exercised on a
-  bare-metal desktop or with a hardware-accelerated video sink.
+  sink active, position advancing), an invalid source reporting
+  `state: error` with the GStreamer message, and an H.264/AAC MP4 without libav
+  installed whose error named `H.264 (High Profile) decoder` and
+  `MPEG-4 AAC decoder` and included the `gstreamer1.0-libav` install hint.
+  The 11 media exports and all 95 `hollow_*` exports are present in both
+  builds. The build-script runtime-plugin auto-install path was not exercised
+  there (no bun or sudo in the WSL image). Not yet exercised on a bare-metal
+  desktop or with a hardware-accelerated video sink.
 - Crash log: three throwaway apps (error thrown while modules load, error
   thrown in a timer, rejected promise) built with `bun run build` each exited 1
   and wrote `$XDG_STATE_HOME/hollow/logs/<App>.log` with timestamp, platform,

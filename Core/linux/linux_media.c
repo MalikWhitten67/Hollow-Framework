@@ -16,6 +16,7 @@
 
 #define HOLLOW_MEDIA_MAX 16
 #define HOLLOW_MEDIA_ERROR_MAX 512
+#define HOLLOW_MEDIA_MISSING_MAX 180
 
 enum {
     HMEDIA_LOADING = 0,
@@ -31,6 +32,14 @@ static const char *const MEDIA_GST_MISSING_ERROR =
     "and plugins (Debian/Ubuntu: libgstreamer1.0-0 gstreamer1.0-plugins-base "
     "gstreamer1.0-plugins-good gstreamer1.0-libav; Fedora: gstreamer1 "
     "gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-libav), then "
+    "restart the app.";
+
+/* Shown when a codec or container element is missing at runtime. */
+static const char *const MEDIA_GST_CODEC_HINT =
+    "Install the GStreamer codec packages (Debian/Ubuntu: sudo apt install "
+    "gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly "
+    "gstreamer1.0-libav; Fedora: gstreamer1-plugins-good "
+    "gstreamer1-plugins-bad-free, plus gstreamer1-libav from RPM Fusion), then "
     "restart the app.";
 
 #if defined(HOLLOW_HAVE_GSTREAMER)
@@ -64,6 +73,7 @@ typedef struct HollowMedia {
     double start_time;
     int initial_seek_pending;
     int seek_settling;
+    char missing[HOLLOW_MEDIA_MISSING_MAX]; /* missing-plugin names from the bus */
     char error[HOLLOW_MEDIA_ERROR_MAX];
 
     /* protected by frame_lock */
@@ -457,6 +467,42 @@ static void media_handle_eos(HollowMedia *m)
     }
 }
 
+/* Records a missing-plugin element message (posted by decodebin/uridecodebin
+   before the matching error) so the error can name the missing decoder or
+   element instead of only showing GStreamer's generic message. */
+static void media_record_missing(HollowMedia *m, const GstStructure *st)
+{
+    if (!m || !st) return;
+    if (!gst_structure_has_name(st, "missing-plugin") &&
+        !gst_structure_has_name(st, "missing-element")) return;
+    const gchar *name = gst_structure_get_string(st, "name");
+    const gchar *type = gst_structure_get_string(st, "type");
+    char entry[96];
+    if (name && *name) {
+        snprintf(entry, sizeof(entry), "%s", name);
+    } else if (type && *type) {
+        snprintf(entry, sizeof(entry), "%s plug-in", type);
+    } else {
+        return;
+    }
+    size_t entry_len = strlen(entry);
+    media_mutex_lock(&m->lock);
+    if (m->state != HMEDIA_ERROR) {
+        size_t used = strlen(m->missing);
+        if (used == 0) {
+            if (entry_len < sizeof(m->missing)) {
+                memcpy(m->missing, entry, entry_len + 1);
+            }
+        } else if (!strstr(m->missing, entry) &&
+                   used + 2 + entry_len < sizeof(m->missing)) {
+            m->missing[used++] = ',';
+            m->missing[used++] = ' ';
+            memcpy(m->missing + used, entry, entry_len + 1);
+        }
+    }
+    media_mutex_unlock(&m->lock);
+}
+
 static void media_poll_bus(HollowMedia *m)
 {
     if (!m || !m->bus) return;
@@ -464,17 +510,40 @@ static void media_poll_bus(HollowMedia *m)
     GstMessage *msg;
     while ((msg = gst_bus_pop_filtered(m->bus,
                 GST_MESSAGE_ASYNC_DONE | GST_MESSAGE_ERROR |
-                GST_MESSAGE_EOS | GST_MESSAGE_DURATION_CHANGED)) != NULL) {
+                GST_MESSAGE_EOS | GST_MESSAGE_DURATION_CHANGED |
+                GST_MESSAGE_ELEMENT)) != NULL) {
         switch (GST_MESSAGE_TYPE(msg)) {
         case GST_MESSAGE_ERROR: {
             GError *err = NULL;
             gchar *debug = NULL;
             gst_message_parse_error(msg, &err, &debug);
+            int missing_plugin = err && err->domain == GST_CORE_ERROR &&
+                                 err->code == GST_CORE_ERROR_MISSING_PLUGIN;
+            if (!missing_plugin && err && err->message &&
+                strstr(err->message, "missing a plug-in")) {
+                missing_plugin = 1;
+            }
             char message[HOLLOW_MEDIA_ERROR_MAX];
-            snprintf(message, sizeof(message), "%s",
-                     (err && err->message && *err->message)
-                         ? err->message
-                         : "Media playback failed.");
+            if (missing_plugin) {
+                char missing[HOLLOW_MEDIA_MISSING_MAX];
+                media_mutex_lock(&m->lock);
+                memcpy(missing, m->missing, sizeof(missing));
+                missing[HOLLOW_MEDIA_MISSING_MAX - 1] = '\0';
+                media_mutex_unlock(&m->lock);
+                if (missing[0]) {
+                    snprintf(message, sizeof(message),
+                             "Missing GStreamer plug-in: %s. %s",
+                             missing, MEDIA_GST_CODEC_HINT);
+                } else {
+                    snprintf(message, sizeof(message),
+                             "Your GStreamer installation is missing a plug-in for "
+                             "this media. %s", MEDIA_GST_CODEC_HINT);
+                }
+            } else if (err && err->message && *err->message) {
+                snprintf(message, sizeof(message), "%s", err->message);
+            } else {
+                snprintf(message, sizeof(message), "Media playback failed.");
+            }
             if (err) g_error_free(err);
             g_free(debug);
             int was_error;
@@ -505,6 +574,9 @@ static void media_poll_bus(HollowMedia *m)
             }
             break;
         }
+        case GST_MESSAGE_ELEMENT:
+            media_record_missing(m, gst_message_get_structure(msg));
+            break;
         default:
             break;
         }
@@ -548,6 +620,9 @@ static void media_build_pipeline(HollowMedia *m)
         media_set_error(m, MEDIA_GST_MISSING_ERROR);
         return;
     }
+    media_mutex_lock(&m->lock);
+    m->missing[0] = '\0';
+    media_mutex_unlock(&m->lock);
 
     gchar *uri = NULL;
     if (gst_uri_is_valid(m->src)) {

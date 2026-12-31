@@ -1599,7 +1599,7 @@ const [selected, setSelected] = useState<DataTableKey[]>([]);
       "Keyboard: when the video has focus, Space/Enter toggles play, the arrow keys seek 5 seconds, F toggles fullscreen and Escape exits fullscreen.",
       "Fullscreen makes this video a fixed viewport overlay and asks the window backend to go fullscreen. Only one video can own fullscreen at a time; unmounting it exits fullscreen.",
       "With <code>controls={false}</code> no control elements or Tab stops are rendered. With a custom controls function, wire <code>api.activeHandlers</code> onto your focusable controls so focus keeps the bar visible.",
-      "Video frames arrive as image frames through the media host. On Windows video is silent (audio comes from the native audio path); on Linux GStreamer plays the video's audio track too (requires GStreamer 1.0 runtime plugins).",
+      "Video frames arrive as image frames through the media host. On Windows video is silent (audio comes from the native audio path); on Linux GStreamer plays the video's audio track too (requires GStreamer 1.0 runtime plugins). A missing codec is reported by name with the package install hint, and <code>bun run build</code> installs the common runtime codec packages automatically.",
     ],
   },
   {

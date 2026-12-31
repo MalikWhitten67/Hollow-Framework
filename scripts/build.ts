@@ -35,9 +35,9 @@
  *   --trim                           Drop Bun/Node APIs the app never calls from the
  *                                    executable (combines with --aot)
  *   --no-install-deps                (Linux) Do not auto-install missing build packages
- *                                    (X11/Cairo/GTK 3/GStreamer dev) via the system
- *                                    package manager. Auto-install asks for sudo when
- *                                    needed.
+ *                                    (X11/Cairo/GTK 3/GStreamer dev) or GStreamer
+ *                                    runtime codec plugins via the system package
+ *                                    manager. Auto-install asks for sudo when needed.
  *   --windows-icon=<file.ico>        (Windows) exe icon. Default: "hollow".icon in
  *                                    package.json, else the first of assets/icon.ico,
  *                                    icon.ico, build/icon.ico, resources/icon.ico.
@@ -339,8 +339,44 @@ const LINUX_BUILD_PACKAGES: Record<string, string[]> = {
   ],
 };
 
+/** GStreamer runtime plugins checked before building; libav carries H.264/AAC. */
+const LINUX_GST_RUNTIME_PLUGINS = ["libgstisomp4.so", "libgstsoup.so", "libgstlibav.so"] as const;
+
+/** Runtime GStreamer codec packages, installed in best-effort groups per package manager. */
+const LINUX_GST_RUNTIME_PACKAGES: Record<string, string[][]> = {
+  "apt-get": [
+    ["gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav"],
+    ["gstreamer1.0-plugins-ugly"],
+  ],
+  dnf: [["gstreamer1-plugins-good", "gstreamer1-plugins-bad-free"]],
+  pacman: [
+    ["gst-plugins-good", "gst-plugins-bad", "gst-libav"],
+    ["gst-plugins-ugly"],
+  ],
+  zypper: [
+    ["gstreamer-plugins-good", "gstreamer-plugins-bad", "gstreamer-plugins-libav"],
+    ["gstreamer-plugins-ugly"],
+  ],
+};
+
 function missingLinuxBuildPackages(): string[] {
   return LINUX_BUILD_PC_FILES.filter((name) => run(["pkg-config", "--exists", name], { capture: true }).code !== 0);
+}
+
+function missingLinuxGstRuntimePlugins(): string[] {
+  const dir = run(["pkg-config", "--variable=pluginsdir", "gstreamer-1.0"], { capture: true });
+  if (dir.code !== 0 || !dir.out) return [];
+  return LINUX_GST_RUNTIME_PLUGINS.filter((name) => !existsSync(join(dir.out, name)));
+}
+
+function linuxGstRuntimeHint(): string[] {
+  return [
+    "  Install the GStreamer runtime codec packages so formats like MP4 (H.264/AAC) and WebM play:",
+    "    Debian/Ubuntu: sudo apt-get install -y gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav",
+    "    Fedora:        sudo dnf install -y gstreamer1-plugins-good gstreamer1-plugins-bad-free   (gstreamer1-libav and gstreamer1-plugins-ugly are in RPM Fusion)",
+    "    Arch:          sudo pacman -S --noconfirm gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav",
+    "  Pass --no-install-deps (or set HOLLOW_NO_INSTALL_DEPS=1) to skip automatic installation.",
+  ];
 }
 
 function linuxInstallHint(): string[] {
@@ -353,12 +389,12 @@ function linuxInstallHint(): string[] {
   ];
 }
 
-/** Installs the Linux build packages with the system package manager (sudo prompts if needed). */
-function autoInstallLinuxBuildDeps(): boolean {
-  const manager = ["apt-get", "dnf", "pacman", "zypper"].find((name) => Bun.which(name));
-  if (!manager) return false;
-  const managerPath = Bun.which(manager)!;
-  const packages = LINUX_BUILD_PACKAGES[manager];
+let aptCacheUpdated = false;
+
+/** Installs Linux packages with the system package manager (sudo prompts if needed). */
+function installLinuxPackages(manager: string, packages: string[]): boolean {
+  const managerPath = Bun.which(manager);
+  if (!managerPath) return false;
   const baseArgs =
     manager === "apt-get"
       ? ["install", "-y", ...packages]
@@ -383,9 +419,10 @@ function autoInstallLinuxBuildDeps(): boolean {
   }
 
   const env = { ...process.env, ...(manager === "apt-get" ? { DEBIAN_FRONTEND: "noninteractive" } : {}) };
-  if (manager === "apt-get") {
-    // Refresh package lists first (silently); a stale cache is the usual reason
-    // a fresh container or WSL image cannot find a package.
+  if (manager === "apt-get" && !aptCacheUpdated) {
+    // Refresh package lists once per run (silently); a stale cache is the usual
+    // reason a fresh container or WSL image cannot find a package.
+    aptCacheUpdated = true;
     spawnSync(prefix[0], [...prefix.slice(1), "update"], { stdio: "ignore", env });
   }
   const cmd = [...prefix, ...baseArgs];
@@ -394,29 +431,59 @@ function autoInstallLinuxBuildDeps(): boolean {
   return result.status === 0;
 }
 
-/** Checks the Linux build dependencies and auto-installs what is missing. */
+/** Checks Linux build + GStreamer runtime dependencies and auto-installs what is missing. */
 function ensureLinuxBuildDeps(): void {
-  const missing = missingLinuxBuildPackages();
-  if (missing.length === 0) return;
-  console.log(`Hollow: missing Linux build dependencies (${missing.join(", ")}).`);
   const disabled =
     process.platform !== "linux" ||
     args.includes("--no-install-deps") ||
     process.env.HOLLOW_NO_INSTALL_DEPS === "1";
-  if (!disabled) {
-    console.log("  Installing them with the system package manager...");
-    if (autoInstallLinuxBuildDeps()) {
-      const stillMissing = missingLinuxBuildPackages();
-      if (stillMissing.length === 0) {
-        console.log("  Linux build dependencies installed.");
-        return;
+  const manager = ["apt-get", "dnf", "pacman", "zypper"].find((name) => Bun.which(name));
+
+  const missing = missingLinuxBuildPackages();
+  if (missing.length > 0) {
+    console.log(`Hollow: missing Linux build dependencies (${missing.join(", ")}).`);
+    let installed = false;
+    if (!disabled && manager) {
+      console.log("  Installing them with the system package manager...");
+      if (installLinuxPackages(manager, LINUX_BUILD_PACKAGES[manager])) {
+        installed = missingLinuxBuildPackages().length === 0;
       }
-      console.log(`  Still missing after installation: ${stillMissing.join(", ")}.`);
+      if (installed) {
+        console.log("  Linux build dependencies installed.");
+      } else {
+        console.log("  Automatic installation was not possible or incomplete (no sudo, failed, or the package is unavailable).");
+      }
+    } else if (disabled) {
+      console.log("  Skipped because --no-install-deps / HOLLOW_NO_INSTALL_DEPS=1 is set.");
     } else {
-      console.log("  Automatic installation was not possible (no supported package manager, no sudo, or it failed).");
+      console.log("  Automatic installation was not possible (no supported package manager).");
+    }
+    if (!installed) {
+      for (const line of linuxInstallHint()) console.log(line);
     }
   }
-  for (const line of linuxInstallHint()) console.log(line);
+
+  // Runtime GStreamer codec plugins: best-effort, never fails the build.
+  if (!manager || process.platform !== "linux") return;
+  const missingPlugins = missingLinuxGstRuntimePlugins();
+  if (missingPlugins.length === 0) return;
+  console.log(`Hollow: missing GStreamer runtime plugins (${missingPlugins.join(", ")}).`);
+  if (disabled) {
+    for (const line of linuxGstRuntimeHint()) console.log(line);
+    return;
+  }
+  console.log("  Installing the GStreamer runtime codec packages...");
+  for (const group of LINUX_GST_RUNTIME_PACKAGES[manager] ?? []) {
+    if (missingLinuxGstRuntimePlugins().length === 0) break;
+    installLinuxPackages(manager, group);
+  }
+  const stillMissing = missingLinuxGstRuntimePlugins();
+  if (stillMissing.length === 0) {
+    console.log("  GStreamer runtime plugins installed.");
+  } else {
+    console.log(`  GStreamer runtime plugins still missing: ${stillMissing.join(", ")}.`);
+    for (const line of linuxGstRuntimeHint()) console.log(line);
+  }
 }
 
 interface LinuxBuildFlags {
