@@ -1,6 +1,6 @@
 {
   "name": "@vaderjs/hollow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A native desktop UI runtime for Bun and TypeScript.",
   "type": "module",
   "main": "./index.ts",
