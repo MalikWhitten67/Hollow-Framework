@@ -46,7 +46,8 @@ export interface AudioProps extends MediaPlaybackProps {
 /**
  * Headless audio playback (or a custom control surface via a render prop).
  * Uses the host's audio backend: the native Windows engine (Media Foundation)
- * on Windows, or FFmpeg tools (ffplay/ffprobe on PATH) on other Bun hosts.
+ * on Windows, the GStreamer engine on Linux, or FFmpeg tools (ffplay/ffprobe
+ * on PATH) on other Bun hosts.
  */
 export function Audio({
   src,
@@ -295,10 +296,11 @@ function ControlPill({
  * Escape leaves fullscreen. Clicking the video toggles playback and the arrow
  * keys seek by 5 seconds.
  *
- * Windows decodes natively with Media Foundation; other Bun hosts fall back to
- * ffmpeg/ffprobe. Native frames arrive as "hollow-media://<id>" pseudo URLs
- * that the renderer paints from the player's latest decoded frame. Video
- * playback is silent on every backend (audio is available via <Audio>).
+ * Windows decodes natively with Media Foundation and Linux with GStreamer;
+ * other Bun hosts fall back to ffmpeg/ffprobe. Native frames arrive as
+ * "hollow-media://<id>" pseudo URLs that the renderer paints from the player's
+ * latest decoded frame. On Windows video playback is silent (audio is
+ * available via <Audio>); on Linux the video's audio track plays too.
  */
 export function Video({
   src,

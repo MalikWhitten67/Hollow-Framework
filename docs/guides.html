@@ -106,7 +106,7 @@
           </div>
           <div class="kv">
             <h4>Linux: gcc + X11 + Cairo + GTK 3</h4>
-            <p>Debian/Ubuntu: <code>sudo apt install build-essential libx11-dev libcairo2-dev libgtk-3-dev pkg-config</code>. GTK 3 adds native file dialogs and D-Bus notifications; without it the backend still builds with those disabled. Fedora and Arch equivalents are in <a href="../docs-md/DESKTOP.md">docs-md/DESKTOP.md</a>.</p>
+            <p>Debian/Ubuntu: <code>sudo apt install build-essential libx11-dev libcairo2-dev libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev pkg-config</code>. <code>bun run build</code> installs missing packages automatically via apt/dnf/pacman/zypper (pass <code>--no-install-deps</code> to skip). GTK 3 adds native file dialogs and D-Bus notifications; GStreamer 1.0 adds audio/video playback; without them the backend still builds with those parts disabled. Fedora and Arch equivalents are in <a href="../docs-md/DESKTOP.md">docs-md/DESKTOP.md</a>.</p>
           </div>
           <div class="kv">
             <h4>Android (optional)</h4>
@@ -121,7 +121,7 @@
 bun run build
 bun run demo</code></pre>
         </div>
-        <p><code>bun run build</code> compiles the native backend into <code>Core/build/</code> and emits a single-file executable into <code>dist/</code> with the native library embedded. <code>bun run demo</code> opens the showcase window directly with Bun. For hot reload, use <code>bun run dev</code> instead.</p>
+        <p><code>bun run build</code> compiles the native backend into <code>Core/build/</code> and emits a single-file executable into <code>dist/</code> with the native library embedded (on Linux it auto-installs missing X11/Cairo/GTK 3/GStreamer development packages through the system package manager, prompting for sudo when needed). <code>bun run demo</code> opens the showcase window directly with Bun. For hot reload, use <code>bun run dev</code> instead.</p>
 
         <div class="callout">
           <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 331 tests across 21 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
@@ -291,7 +291,7 @@ bun run demo</code></pre>
                 <li><b>Bridge.</b> The same TypeScript runtime and <code>SCHEMA</code> load <code>libhollow-linux-&lt;arch&gt;.so</code> over Bun FFI; the build embeds it in the single-file executable.</li>
                 <li><b>Paint.</b> Cairo draws antialiased rounded rectangles, gradients, text, transforms, rounded clips and shadows, with transparency through <code>cairo_set_source_rgba</code> and pattern stops.</li>
                 <li><b>Input.</b> X11 events follow the Win32 encoding. Clipboard text is served from a hidden 1x1 window while <code>hollow_poll_events</code> runs; foreign clipboard reads wait up to 1 s.</li>
-                <li><b>Platform.</b> Audio/video fall back to the <code>ffmpeg</code>, <code>ffprobe</code> and <code>ffplay</code> CLI tools. With GTK 3, open/save/folder dialogs are native <code>GtkFileChooserDialog</code> windows and notifications go through <code>org.freedesktop.Notifications</code> on the D-Bus session bus; storage lives under <code>$XDG_CONFIG_HOME/hollow/&lt;App&gt;</code>.</li>
+                <li><b>Platform.</b> With GStreamer 1.0, audio and video play in-process through a <code>playbin</code> pipeline (video frames via <code>appsink</code>, audio through the default sink) with no FFmpeg CLI tools; without GStreamer dev headers the media symbols return a helpful error status. With GTK 3, open/save/folder dialogs are native <code>GtkFileChooserDialog</code> windows and notifications go through <code>org.freedesktop.Notifications</code> on the D-Bus session bus; storage lives under <code>$XDG_CONFIG_HOME/hollow/&lt;App&gt;</code>.</li>
               </ul>
             </div>
 
@@ -376,7 +376,7 @@ await launchApp(() =&gt; &lt;Basecamp /&gt;, { width: 900, height: 600, padding:
         <ul>
           <li><strong>Always shared:</strong> components, hooks, state, layout, text wrapping, CSS cascade, hit testing, focus order, scrolling, motion tracks and the command list.</li>
           <li><strong>Storage:</strong> <code>useStoredState</code> and <code>createSettings</code> work everywhere, but only Bun desktop hosts persist to disk. QuickJS on Android keeps values in memory for the session, and <code>storage.persistent</code> tells you which mode you are in.</li>
-          <li><strong>Media:</strong> Windows uses Media Foundation; Linux uses <code>ffmpeg</code> / <code>ffprobe</code> / <code>ffplay</code>; Android reports unsupported.</li>
+          <li><strong>Media:</strong> Windows uses Media Foundation; Linux uses GStreamer 1.0 (playbin + appsink, no FFmpeg CLI tools); other Bun hosts fall back to <code>ffmpeg</code> / <code>ffprobe</code> / <code>ffplay</code>; Android reports unsupported.</li>
           <li><strong>Desktop extras:</strong> file dialogs and notifications are implemented for Windows and Linux (GTK 3 + D-Bus on Linux); tray icons are Windows-only. Other hosts throw (dialogs/folder picker) or resolve to no-op/false (notifications, tray).</li>
           <li><strong>Text:</strong> desktop backends can use richer font rendering; Android's POC backend draws a fixed 5x7 bitmap font, so ASCII-only UI text is the safe choice for a cross-platform app.</li>
         </ul>
@@ -479,7 +479,7 @@ Core/
   hollow.h            the 83-symbol C ABI
   common/             hollow_core.c + hollow_css.c, #included by every backend
   win32/              windows.c (GDI / GDI+) + windows_media.c
-  linux/              linux.c (X11 + Cairo, optional GTK 3 + GIO)
+  linux/              linux.c (X11 + Cairo) + linux_media.c (optional GStreamer 1.0)
   android/            android.c, android_jni.c, CMakeLists.txt, Gradle template/
   quickjs/            QuickJS host + hollow_quickjs.c bridge + vendored QuickJS
 scripts/              build.ts, dev.ts, cli.ts, create-app.ts, installers.ts
@@ -869,7 +869,7 @@ export function SavedNote() {
             <thead><tr><th>Backend</th><th>Source</th><th>Graphics &amp; engine</th><th>Notes</th></tr></thead>
             <tbody>
               <tr><td><strong>Windows</strong> (primary)</td><td><code>Core/win32/windows.c</code>, <code>windows_media.c</code></td><td>Win32 GDI / GDI+</td><td>Bun FFI. GDI+ path for antialiased rounded rects, alpha, transforms and shadows. Media Foundation, Win32 dialogs/notifications/tray.</td></tr>
-              <tr><td><strong>Linux</strong></td><td><code>Core/linux/linux.c</code></td><td>X11 + Cairo, optional GTK 3 + GIO</td><td>Bun FFI. Cairo drawing, X11 clipboard, native GTK 3 file/folder dialogs, D-Bus notifications, FFmpeg fallback media. Without GTK 3 dialogs and notifications return unavailable.</td></tr>
+              <tr><td><strong>Linux</strong></td><td><code>Core/linux/linux.c</code>, <code>linux_media.c</code></td><td>X11 + Cairo, optional GTK 3 + GIO, GStreamer 1.0</td><td>Bun FFI. Cairo drawing, X11 clipboard, native GTK 3 file/folder dialogs, D-Bus notifications, GStreamer 1.0 audio/video (no FFmpeg CLI). Without GTK 3 dialogs and notifications return unavailable; without GStreamer media reports an install hint.</td></tr>
               <tr><td><strong>Android POC</strong></td><td><code>Core/android/android.c</code>, <code>android_jni.c</code>, <code>CMakeLists.txt</code></td><td>NDK software rasterizer into <code>ANativeWindow</code></td><td>QuickJS instead of Bun. <code>SurfaceView</code> input via JNI; 5x7 bitmap font; images not decoded.</td></tr>
               <tr><td><strong>QuickJS bridge</strong></td><td><code>Core/quickjs/hollow_quickjs.c</code></td><td>JS host glue</td><td>Installs <code>__hollowNative</code> wrappers for the ABI and <code>__hollowHost</code> (<code>platform</code>, timers, <code>log</code>, <code>now</code>).</td></tr>
               <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 83 symbols so the 331 tests run without a native library.</td></tr>
@@ -894,7 +894,7 @@ export function SavedNote() {
         </div>
 
         <h3>Compile checks</h3>
-        <p><code>bun run build</code> invokes the platform compiler and writes the library into <code>Core/build/</code>. The Windows build links <code>ole32</code> and <code>uuid</code> for shell dialogs, notifications and tray support, and <code>gdiplus</code> for antialiased drawing. The Linux build links X11 and Cairo, plus GTK 3 and GIO when <code>pkg-config gtk+-3.0</code> succeeds (with <code>-DHOLLOW_HAVE_GTK3</code>); without GTK 3 those parts compile as stubs. Android compiles <code>libhollow.so</code> through CMake and links the static QuickJS library.</p>
+        <p><code>bun run build</code> invokes the platform compiler and writes the library into <code>Core/build/</code>. The Windows build links <code>ole32</code> and <code>uuid</code> for shell dialogs, notifications and tray support, and <code>gdiplus</code> for antialiased drawing. The Linux build links X11 and Cairo, plus GTK 3 and GIO when <code>pkg-config gtk+-3.0</code> succeeds (with <code>-DHOLLOW_HAVE_GTK3</code>) and GStreamer 1.0 when <code>pkg-config gstreamer-1.0 gstreamer-app-1.0</code> succeeds (with <code>-DHOLLOW_HAVE_GSTREAMER</code>); without those libraries the matching parts compile as stubs, and missing dev packages are auto-installed through apt/dnf/pacman/zypper unless <code>--no-install-deps</code> or <code>HOLLOW_NO_INSTALL_DEPS=1</code> is set. Android compiles <code>libhollow.so</code> through CMake and links the static QuickJS library.</p>
       </section>
 
       <!-- ============================================================ -->
@@ -1018,7 +1018,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           </div>
           <div class="kv">
             <h4>Video and media</h4>
-            <p>Video is silent on Windows (Media Foundation audio/video). Linux relies on <code>ffmpeg</code>, <code>ffprobe</code> and <code>ffplay</code> being installed. Android/QuickJS report unsupported.</p>
+            <p>Video is silent on Windows (Media Foundation audio/video). Linux decodes in-process with GStreamer 1.0 (playbin + appsink; audio and video, no <code>ffmpeg</code> CLI) and needs the GStreamer runtime plugins for the codec; other Bun hosts use <code>ffmpeg</code>/<code>ffprobe</code>/<code>ffplay</code>. Android/QuickJS report unsupported.</p>
           </div>
           <div class="kv">
             <h4>Desktop-only integrations</h4>

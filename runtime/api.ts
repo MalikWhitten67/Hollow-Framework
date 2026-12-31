@@ -228,7 +228,7 @@ export {
 } from "./fullscreen";
 export type { FullscreenApi } from "./fullscreen";
 
-// Audio and video playback (native Media Foundation on Windows, FFmpeg fallback elsewhere)
+// Audio and video playback (native Media Foundation on Windows, GStreamer on Linux, FFmpeg fallback elsewhere)
 export { Audio, Video, DEFAULT_VIDEO_CONTROL_COLORS } from "./components/media";
 export type {
   AudioProps, VideoProps, MediaPlaybackProps,

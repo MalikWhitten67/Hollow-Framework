@@ -1,12 +1,12 @@
 /**
  * Audio/video playback shared runtime.
  *
- * The host owns the actual player (on Windows the Bun host uses the native
- * Media Foundation backend in runtime/media-native.ts; other Bun hosts fall
- * back to FFmpeg tools in runtime/media-bun.ts). This module supplies a small
- * state/controller layer, a graceful "unsupported" fallback for hosts without
- * a player (QuickJS / Android today), and the useMediaPlayer hook used by
- * <Audio> and <Video>.
+ * The host owns the actual player (on Windows and Linux the Bun host uses the
+ * native backend in runtime/media-native.ts — Media Foundation on Windows,
+ * GStreamer on Linux; other Bun hosts fall back to FFmpeg tools in
+ * runtime/media-bun.ts). This module supplies a small state/controller layer,
+ * a graceful "unsupported" fallback for hosts without a player (QuickJS /
+ * Android today), and the useMediaPlayer hook used by <Audio> and <Video>.
  */
 import { getHollowHost } from "./host";
 import type {

@@ -6,7 +6,7 @@ loaded through Bun FFI from one native library per OS:
 | OS | Backend | Output of `bun run build` | Graphics |
 | --- | --- | --- | --- |
 | Windows | `Core/win32/windows.c` | `dist/HollowDemo.exe` (embeds `Core/build/hollow.dll`) | Win32 GDI / GDI+ |
-| Linux | `Core/linux/linux.c` | `dist/HollowDemo` (embeds `Core/build/libhollow-linux-<arch>.so`) | X11 + Cairo (optional GTK 3 + GIO) |
+| Linux | `Core/linux/linux.c` (+ `linux_media.c`) | `dist/HollowDemo` (embeds `Core/build/libhollow-linux-<arch>.so`) | X11 + Cairo (optional GTK 3 + GIO, GStreamer 1.0) |
 
 Both backends `#include` the shared `Core/common/hollow_core.c` (commands,
 input queues, DPI, box-shadow command) and `Core/common/hollow_css.c` (CSS), and
@@ -28,20 +28,33 @@ variable, `gcc` on PATH, then
 `C:\msys64\ucrt64\bin\gcc.exe`, `C:\mingw64\bin\gcc.exe`,
 `C:\TDM-GCC-64\bin\gcc.exe`.
 
-**Linux** — a C compiler plus the X11, Cairo and GTK 3 development headers:
+**Linux** — a C compiler plus the X11, Cairo, GTK 3 and GStreamer 1.0 development headers:
 
 ```sh
 # Debian / Ubuntu
-sudo apt install build-essential libx11-dev libcairo2-dev libgtk-3-dev pkg-config
+sudo apt install build-essential libx11-dev libcairo2-dev libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev pkg-config
 # Fedora
-sudo dnf install gcc libX11-devel cairo-devel gtk3-devel pkgconf-pkg-config
+sudo dnf install gcc libX11-devel cairo-devel gtk3-devel gstreamer1-devel gstreamer1-plugins-base-devel pkgconf-pkg-config
 # Arch
-sudo pacman -S gcc libx11 cairo gtk3 pkgconf
+sudo pacman -S gcc libx11 cairo gtk3 gstreamer gst-plugins-base pkgconf
 ```
 
-GTK 3 + GIO are detected with `pkg-config gtk+-3.0`. Without them the Linux
-backend still builds and paints, but file dialogs and notifications are
-compiled as stubs that report unavailable.
+`bun run build` checks the pkg-config modules `x11`, `cairo`, `gtk+-3.0`,
+`gstreamer-1.0` and `gstreamer-app-1.0`. When any are missing on Linux it
+auto-installs the packages above with the system package manager (`apt-get`,
+`dnf`, `pacman` or `zypper`), prompting for the sudo password in a terminal
+or using passwordless sudo when available. Pass `--no-install-deps` or set
+`HOLLOW_NO_INSTALL_DEPS=1` to print the install commands instead of running
+them. GTK 3 + GIO enable native dialogs and notifications; GStreamer 1.0
+enables audio/video playback. Without GTK 3 those parts compile as stubs that
+report unavailable; without GStreamer the media functions compile to an error
+player that asks for the GStreamer runtime packages.
+
+At run time GStreamer playback needs the GStreamer runtime libraries and the
+plugins for the codecs in use; on Debian/Ubuntu install
+`libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good`
+(plus `gstreamer1.0-libav` for H.264/AAC and similar formats). No FFmpeg
+CLI tools are needed.
 
 ## 2. Build and run
 
@@ -313,10 +326,11 @@ and `msvcrt` (GDI+ is loaded dynamically by `windows.c`).
 Linux:
 
 ```sh
-gcc -shared -fPIC -O2 -std=gnu11 -Wall -Wextra -DHOLLOW_HAVE_GTK3 \
-  $(pkg-config --cflags x11 cairo gtk+-3.0) ... Core/linux/linux.c \
-  -o Core/build/libhollow-linux-x86_64.so \
-  $(pkg-config --libs x11 cairo gtk+-3.0) -lm
+gcc -shared -fPIC -O2 -std=gnu11 -Wall -Wextra \
+  -DHOLLOW_HAVE_GTK3 -DHOLLOW_HAVE_GSTREAMER \
+  $(pkg-config --cflags x11 cairo gtk+-3.0 gstreamer-1.0 gstreamer-app-1.0) \
+  Core/linux/linux.c -o Core/build/libhollow-linux-x86_64.so \
+  $(pkg-config --libs x11 cairo gtk+-3.0 gstreamer-1.0 gstreamer-app-1.0) -lm
 ```
 
 The X11/Cairo flags come from `pkg-config --cflags x11 cairo` and
@@ -325,6 +339,13 @@ back to `-lX11 -lcairo`. When `pkg-config --cflags gtk+-3.0` and
 `--libs gtk+-3.0` succeed, the build adds `-DHOLLOW_HAVE_GTK3` and the GTK 3
 flags (which also pull in GIO/GLib); otherwise those parts compile as stubs and
 `bun run build` prints a note about installing `libgtk-3-dev` / `gtk3-devel`.
+Likewise `pkg-config gstreamer-1.0 gstreamer-app-1.0` adds
+`-DHOLLOW_HAVE_GSTREAMER` and the GStreamer flags; without them Linux media
+playback compiles to an error player and the build prints a note about
+installing `libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` /
+`gstreamer1-devel gstreamer1-plugins-base-devel`. Missing dev packages are
+auto-installed before the compile is attempted unless `--no-install-deps` or
+`HOLLOW_NO_INSTALL_DEPS=1` is set.
 On arm64 Linux the output name is `libhollow-linux-aarch64.so`.
 
 ## 3. What each backend supports
@@ -340,6 +361,7 @@ On arm64 Linux the output name is `libhollow-linux-aarch64.so`.
 | Folder picker | Native Windows `IFileOpenDialog` (folder mode) | Native GTK 3 `GtkFileChooserDialog` in folder mode (`gtk_file_chooser_select_folder`); returns 0 when GTK 3 is unavailable, there is no display, or the dialog is cancelled |
 | Open / save file dialogs | `IFileOpenDialog` / `IFileSaveDialog` with title, default name and typed filters | Native GTK 3 `GtkFileChooserDialog` with title, default name (save), overwrite confirmation and typed filters; returns 0 / `null` when GTK 3 is unavailable, there is no display, or the dialog is cancelled |
 | Notifications | `Shell_NotifyIconW` balloon / system toast | `org.freedesktop.Notifications.Notify` on the D-Bus session bus; returns 0 without a session bus or notification service |
+| Audio and video | Media Foundation (`Core/win32/windows_media.c`); audio through the OS mixer, video frames drawn natively (silent) | GStreamer 1.0 (`Core/linux/linux_media.c`, built with `-DHOLLOW_HAVE_GSTREAMER`): `playbin` + `appsink` video frames drawn with Cairo, audio through the default sink (videos keep their audio track); without GStreamer dev headers the player reports an install hint |
 | System tray | `Shell_NotifyIconW` icon with click, right-click, double-click and notification-click events | Stub: no icon, no events (Windows-only) |
 | Refresh rate | Detected per display | 60 Hz fallback |
 | Drawing | GDI / GDI+, dirty-rect invalidation | Cairo double buffer, one `XPutImage` blit per poll tick |
@@ -378,6 +400,26 @@ Notes on the Linux clipboard, dialogs and notifications:
   notification daemon must be running: a missing session bus or service, or any
   D-Bus error, makes `hollow_notify` return 0. The five-second D-Bus timeout
   bounds the wait.
+- Audio and video are played in-process with GStreamer 1.0 (`linux_media.c`),
+  with no `ffmpeg`, `ffprobe` or `ffplay` binaries. Each player is a
+  `playbin` pipeline: audio goes to the default `autoaudiosink`; video goes
+  to a `videoconvert` → `appsink` bin that delivers tightly packed BGRA (or
+  RGBA on big-endian) frames, which Cairo draws in `render_frame()`. Video
+  players keep their audio track, so `<Video>` is not silent on Linux (unlike
+  Windows).
+- The pipeline is driven from the JS thread: `hollow_media_play`/`pause`/
+  `stop`/`seek` change state and request a flush seek when needed, and
+  `hollow_poll_events` polls the GStreamer bus non-blockingly on every tick
+  before rendering. The status JSON matches the Windows engine
+  (`state`, `position`, `duration`, `volume`, `muted`, `loop`,
+  `videoWidth`, `videoHeight`, `frame`, optional `error`).
+- If the Linux library was compiled without GStreamer, or `playbin`/the
+  video plugins cannot be created, `hollow_media_create` still returns a
+  player id whose status is `state: "error"` with an install hint
+  (Debian/Ubuntu: `libgstreamer1.0-0 gstreamer1.0-plugins-base
+  gstreamer1.0-plugins-good`; Fedora: `gstreamer1 gstreamer1-plugins-base
+  gstreamer1-plugins-good`), and invalid sources report the GStreamer error
+  message.
 - The system tray is not implemented on Linux; its symbols remain stubs.
 - The refresh rate is still a fixed 60 Hz and the DPI scale a fixed 1.0 on
   Linux.
@@ -589,10 +631,22 @@ Notes on the Windows file dialogs, notifications and tray:
 - `Hollow: no C compiler found...` — install MinGW-w64 (Windows) or gcc
   (Linux), or set `CC` to the full path of the compiler.
 - `X11/Xlib.h: No such file or directory`, `cairo/cairo.h: No such file or
-  directory` or `gtk/gtk.h: No such file or directory` — install the development
-  packages listed above. A build note saying `gtk+-3.0 not found` means the
-  X11/Cairo backend still works, but Linux dialogs and notifications are stubs
-  until `libgtk-3-dev` (Debian/Ubuntu) or `gtk3-devel` (Fedora) is installed.
+  directory`, `gtk/gtk.h: No such file or directory` or `gst/gst.h: No such
+  file or directory` — install the development packages listed above.
+  `bun run build` tries to install them automatically with apt/dnf/pacman/zypper
+  first; if that is skipped or fails, run the printed command (or pass
+  `--no-install-deps` to only print it). A build note saying `gtk+-3.0 not
+  found` means the X11/Cairo backend still works, but Linux dialogs and
+  notifications are stubs until `libgtk-3-dev` (Debian/Ubuntu) or `gtk3-devel`
+  (Fedora) is installed. A note saying `gstreamer-1.0 + gstreamer-app-1.0 not
+  found` means Linux audio/video is disabled until
+  `libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` (Debian/Ubuntu) or
+  `gstreamer1-devel gstreamer1-plugins-base-devel` (Fedora) is installed.
+- Linux media shows `Linux media playback requires GStreamer 1.0...` — the
+  backend was built without GStreamer headers, or GStreamer failed to start.
+  Install the dev packages, rebuild, and make sure the GStreamer runtime
+  packages and plugins for your media formats are installed. A source that
+  exists but cannot be decoded reports the GStreamer error message instead.
 - `Could not locate Hollow native library ...` — run `bun run build` from the
   repository root, or point `HOLLOW_LIB` at the built library.
 - `Hollow: cannot open X display` — the Linux backend needs an X11 display
@@ -667,6 +721,21 @@ Verified in the Linux workspace:
   for open/save/folder and clears the buffer, including a 2-byte buffer. Not yet
   exercised on a bare-metal GNOME/KDE Wayland desktop or with a real desktop
   notification daemon; Windows tray/notification behavior is unchanged.
+- Linux media, exercised through a `dlopen` harness under WSLg (Ubuntu 24.04,
+  GStreamer 1.24.2 runtime, no FFmpeg CLI tools, no `gst-*` CLI tools): the
+  no-GStreamer build compiles clean and its player reports `state: error` with
+  the GStreamer install hint. The `-DHOLLOW_HAVE_GSTREAMER` build (compiled
+  `-Wall -Wextra` against GStreamer 1.28.2 headers, linked to the 1.24.2
+  runtime libraries) passed a 9-part harness: VP8 WebM video frames drawn into
+  an X11 window (960x540, XGetImage confirmed the frame replaced the background),
+  pause with stable position, paused seek, resume, volume/mute/loop reflection,
+  stop/play from stopped, end-of-stream and replay from ended, loop wrap,
+  `start_time` paused preview at 1.25 s with a frame, destroy while playing, a
+  3 s WAV audio-only play/seek/end, a video+audio WebM trailer (640x272, audio
+  sink active, position advancing), and an invalid source reporting
+  `state: error` with the GStreamer message. The 11 media exports and all 95
+  `hollow_*` exports are present in both builds. Not yet exercised on a
+  bare-metal desktop or with a hardware-accelerated video sink.
 - Crash log: three throwaway apps (error thrown while modules load, error
   thrown in a timer, rejected promise) built with `bun run build` each exited 1
   and wrote `$XDG_STATE_HOME/hollow/logs/<App>.log` with timestamp, platform,

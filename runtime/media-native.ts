@@ -1,7 +1,8 @@
 /**
  * Native OS media backend (Bun host). Windows decodes through Media Foundation
  * in the Hollow library (Core/win32/windows_media.c) and plays audio through
- * the OS mixer; Linux/Android native engines are later milestones.
+ * the OS mixer; Linux decodes through GStreamer 1.0 (Core/linux/linux_media.c)
+ * with the default audio sink. Android/QuickJS report unsupported.
  *
  * The native player exposes a tiny polling API: hollow_media_create returns a
  * player id, hollow_media_get_status returns a JSON snapshot, and
@@ -348,7 +349,7 @@ export class NativeMediaPlayer implements HollowMediaPlayer {
   }
 }
 
-/** Creates a native (Media Foundation) playback session. */
+/** Creates a native (Media Foundation on Windows, GStreamer on Linux) playback session. */
 export function createNativeMediaPlayer(options: MediaPlayerOptions): HollowMediaPlayer {
   return new NativeMediaPlayer(options);
 }

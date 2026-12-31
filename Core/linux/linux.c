@@ -81,6 +81,10 @@ static void process_event(XEvent *ev);
 static void clipboard_handle_event(XEvent *ev);
 static void render_frame(void);
 
+/* Implemented in linux_media.c (included at the end of this file). */
+static void hollow_media_render_frame(cairo_t *c, int id, int x, int y, int w, int h);
+static void hollow_linux_media_tick(void);
+
 /* ---------------------------------------------------------
    DPI helpers
 --------------------------------------------------------- */
@@ -796,13 +800,23 @@ static void render_frame(void) {
                 break;
 
             case HOLLOW_CMD_IMAGE:
-                draw_image_cairo(
-                    cr,
-                    spx(cmd->x), spx(cmd->y),
-                    spx(cmd->width), spx(cmd->height),
-                    cmd->text,
-                    cmd->color
-                );
+                if (cmd->src_w < 0 && cmd->text[0] == '\0') {
+                    /* Native video surface: hollow_media_draw stores -id in src_w. */
+                    hollow_media_render_frame(
+                        cr,
+                        -cmd->src_w,
+                        spx(cmd->x), spx(cmd->y),
+                        spx(cmd->width), spx(cmd->height)
+                    );
+                } else {
+                    draw_image_cairo(
+                        cr,
+                        spx(cmd->x), spx(cmd->y),
+                        spx(cmd->width), spx(cmd->height),
+                        cmd->text,
+                        cmd->color
+                    );
+                }
                 break;
 
             case HOLLOW_CMD_TEXT:
@@ -956,6 +970,7 @@ HOLLOW_EXPORT int hollow_poll_events(void) {
     }
 
     if (display && running) {
+        hollow_linux_media_tick();
         render_frame();
     }
 
@@ -1623,30 +1638,5 @@ HOLLOW_EXPORT int hollow_tray_get_event(void) {
     return 0;
 }
 
-/* Native audio/video playback is not implemented on this backend yet. */
-HOLLOW_EXPORT int hollow_media_create(int kind, const char *src, int auto_play, int loop,
-                                     int muted, float volume, float start_time) {
-    (void)kind; (void)src; (void)auto_play; (void)loop;
-    (void)muted; (void)volume; (void)start_time;
-    return 0;
-}
-
-HOLLOW_EXPORT void hollow_media_destroy(int id) { (void)id; }
-HOLLOW_EXPORT void hollow_media_play(int id) { (void)id; }
-HOLLOW_EXPORT void hollow_media_pause(int id) { (void)id; }
-HOLLOW_EXPORT void hollow_media_stop(int id) { (void)id; }
-HOLLOW_EXPORT void hollow_media_seek(int id, float seconds) { (void)id; (void)seconds; }
-HOLLOW_EXPORT void hollow_media_set_volume(int id, float volume) { (void)id; (void)volume; }
-HOLLOW_EXPORT void hollow_media_set_muted(int id, int muted) { (void)id; (void)muted; }
-HOLLOW_EXPORT void hollow_media_set_loop(int id, int loop) { (void)id; (void)loop; }
-
-HOLLOW_EXPORT int hollow_media_get_status(int id, char *buffer, int capacity) {
-    (void)id;
-    if (buffer && capacity > 0) buffer[0] = '\0';
-    return 0;
-}
-
-HOLLOW_EXPORT void hollow_media_draw(int id, int x, int y, int w, int h) {
-    (void)id; (void)x; (void)y; (void)w; (void)h;
-}
-
+/* Native audio/video playback: GStreamer 1.0 on Linux (linux_media.c). */
+#include "linux_media.c"

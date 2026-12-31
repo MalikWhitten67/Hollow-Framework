@@ -1519,7 +1519,7 @@ const [selected, setSelected] = useState<DataTableKey[]>([]);
     name: "Audio",
     kind: "component",
     category: "media",
-    summary: "Audio playback using the native Windows engine (Media Foundation) or FFmpeg tools on other Bun hosts. Headless by default, or pass a render function to build your own controls.",
+    summary: "Audio playback using the native Windows engine (Media Foundation), GStreamer on Linux, or FFmpeg tools on other Bun hosts. Headless by default, or pass a render function to build your own controls.",
     imports: ["Audio"],
     props: [
       { name: "src", type: "string", default: "-", description: "Local path, file:// URL, bundled asset, data URL or remote URL (required)." },
@@ -1551,7 +1551,7 @@ const [selected, setSelected] = useState<DataTableKey[]>([]);
 </div>`,
     notes: [
       "With no children the component is headless and only runs the player; use <code>useMediaPlayer(options)</code> directly if you need playback state outside JSX.",
-      "On Windows the native engine is used. On other Bun hosts the FFmpeg CLI pair (<code>ffplay</code>/<code>ffprobe</code>) must be on PATH; where neither exists the player reports the unsupported status.",
+      "On Windows the native engine (Media Foundation) is used and on Linux GStreamer 1.0 plays through the default audio sink (no FFmpeg CLI tools). On other Bun hosts the FFmpeg CLI pair (<code>ffplay</code>/<code>ffprobe</code>) must be on PATH; where no backend exists the player reports the unsupported status.",
     ],
   },
   {
@@ -1599,7 +1599,7 @@ const [selected, setSelected] = useState<DataTableKey[]>([]);
       "Keyboard: when the video has focus, Space/Enter toggles play, the arrow keys seek 5 seconds, F toggles fullscreen and Escape exits fullscreen.",
       "Fullscreen makes this video a fixed viewport overlay and asks the window backend to go fullscreen. Only one video can own fullscreen at a time; unmounting it exits fullscreen.",
       "With <code>controls={false}</code> no control elements or Tab stops are rendered. With a custom controls function, wire <code>api.activeHandlers</code> onto your focusable controls so focus keeps the bar visible.",
-      "Video frames are silent on Windows (audio comes from the native audio path) and arrive as image frames through the media host.",
+      "Video frames arrive as image frames through the media host. On Windows video is silent (audio comes from the native audio path); on Linux GStreamer plays the video's audio track too (requires GStreamer 1.0 runtime plugins).",
     ],
   },
   {

@@ -330,9 +330,10 @@ setHollowHost({
   now: () => Date.now(),
   preloadImage,
   getCachedImagePath,
-  // Windows decodes with the native Media Foundation backend; Bun hosts
-  // without a native media engine yet fall back to the FFmpeg tools.
-  createMediaPlayer: process.platform === "win32" ? createNativeMediaPlayer : createBunMediaPlayer,
+  // Windows decodes with Media Foundation and Linux with GStreamer through
+  // the native library; other Bun hosts fall back to the FFmpeg CLI tools.
+  createMediaPlayer:
+    process.platform === "win32" || process.platform === "linux" ? createNativeMediaPlayer : createBunMediaPlayer,
   storage: createBunStorageBackend(),
   reducedMotion: parseEnvBool(process.env.HOLLOW_REDUCED_MOTION),
   animationScale: parseEnvScale(process.env.HOLLOW_ANIMATION_SCALE),

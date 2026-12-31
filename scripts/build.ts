@@ -34,6 +34,10 @@
  *                                    differs from the host OS.
  *   --trim                           Drop Bun/Node APIs the app never calls from the
  *                                    executable (combines with --aot)
+ *   --no-install-deps                (Linux) Do not auto-install missing build packages
+ *                                    (X11/Cairo/GTK 3/GStreamer dev) via the system
+ *                                    package manager. Auto-install asks for sudo when
+ *                                    needed.
  *   --windows-icon=<file.ico>        (Windows) exe icon. Default: "hollow".icon in
  *                                    package.json, else the first of assets/icon.ico,
  *                                    icon.ico, build/icon.ico, resources/icon.ico.
@@ -51,6 +55,7 @@
  *                                    "hollow".copyright)
  * Environment:
  *   CC                               C compiler to use instead of auto-detection
+ *   HOLLOW_NO_INSTALL_DEPS=1         Same as --no-install-deps on Linux
  *   ANDROID_HOME / ANDROID_SDK_ROOT  Android SDK location (written to local.properties)
  *   GRADLE                           Gradle executable to use for assembleDebug
  */
@@ -301,22 +306,137 @@ function linuxArchName(arch: string): string {
   fail([`Hollow: unsupported Linux architecture "${arch}" (x64 and arm64 are supported).`]);
 }
 
+const LINUX_BUILD_PC_FILES = ["x11", "cairo", "gtk+-3.0", "gstreamer-1.0", "gstreamer-app-1.0"] as const;
+
+const LINUX_BUILD_PACKAGES: Record<string, string[]> = {
+  "apt-get": [
+    "build-essential",
+    "pkg-config",
+    "libx11-dev",
+    "libcairo2-dev",
+    "libgtk-3-dev",
+    "libgstreamer1.0-dev",
+    "libgstreamer-plugins-base1.0-dev",
+  ],
+  dnf: [
+    "gcc",
+    "pkgconf-pkg-config",
+    "libX11-devel",
+    "cairo-devel",
+    "gtk3-devel",
+    "gstreamer1-devel",
+    "gstreamer1-plugins-base-devel",
+  ],
+  pacman: ["gcc", "pkgconf", "libx11", "cairo", "gtk3", "gstreamer", "gst-plugins-base"],
+  zypper: [
+    "gcc",
+    "pkg-config",
+    "libX11-devel",
+    "cairo-devel",
+    "gtk3-devel",
+    "gstreamer1-devel",
+    "gstreamer1-plugins-base-devel",
+  ],
+};
+
+function missingLinuxBuildPackages(): string[] {
+  return LINUX_BUILD_PC_FILES.filter((name) => run(["pkg-config", "--exists", name], { capture: true }).code !== 0);
+}
+
+function linuxInstallHint(): string[] {
+  return [
+    "  Install the X11/Cairo/GTK 3/GStreamer development packages:",
+    "    Debian/Ubuntu: sudo apt-get install -y build-essential pkg-config libx11-dev libcairo2-dev libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev",
+    "    Fedora:        sudo dnf install -y gcc pkgconf-pkg-config libX11-devel cairo-devel gtk3-devel gstreamer1-devel gstreamer1-plugins-base-devel",
+    "    Arch:          sudo pacman -S --noconfirm gcc pkgconf libx11 cairo gtk3 gstreamer gst-plugins-base",
+    "  Pass --no-install-deps (or set HOLLOW_NO_INSTALL_DEPS=1) to skip automatic installation.",
+  ];
+}
+
+/** Installs the Linux build packages with the system package manager (sudo prompts if needed). */
+function autoInstallLinuxBuildDeps(): boolean {
+  const manager = ["apt-get", "dnf", "pacman", "zypper"].find((name) => Bun.which(name));
+  if (!manager) return false;
+  const managerPath = Bun.which(manager)!;
+  const packages = LINUX_BUILD_PACKAGES[manager];
+  const baseArgs =
+    manager === "apt-get"
+      ? ["install", "-y", ...packages]
+      : manager === "dnf"
+        ? ["install", "-y", ...packages]
+        : manager === "pacman"
+          ? ["-S", "--noconfirm", ...packages]
+          : ["--non-interactive", "install", ...packages];
+
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  let prefix: string[];
+  if (isRoot) {
+    prefix = [managerPath];
+  } else {
+    const sudo = Bun.which("sudo");
+    if (!sudo) return false;
+    const passwordless = spawnSync(sudo, ["-n", "true"], { stdio: "ignore" }).status === 0;
+    // Without passwordless sudo we can still prompt for the password, but only
+    // when the build is running in an interactive terminal.
+    if (!passwordless && !process.stdin.isTTY) return false;
+    prefix = passwordless ? [sudo, "-n", managerPath] : [sudo, managerPath];
+  }
+
+  const env = { ...process.env, ...(manager === "apt-get" ? { DEBIAN_FRONTEND: "noninteractive" } : {}) };
+  if (manager === "apt-get") {
+    // Refresh package lists first (silently); a stale cache is the usual reason
+    // a fresh container or WSL image cannot find a package.
+    spawnSync(prefix[0], [...prefix.slice(1), "update"], { stdio: "ignore", env });
+  }
+  const cmd = [...prefix, ...baseArgs];
+  console.log(`  $ ${cmd.join(" ")}`);
+  const result = spawnSync(cmd[0], cmd.slice(1), { stdio: "inherit", env });
+  return result.status === 0;
+}
+
+/** Checks the Linux build dependencies and auto-installs what is missing. */
+function ensureLinuxBuildDeps(): void {
+  const missing = missingLinuxBuildPackages();
+  if (missing.length === 0) return;
+  console.log(`Hollow: missing Linux build dependencies (${missing.join(", ")}).`);
+  const disabled =
+    process.platform !== "linux" ||
+    args.includes("--no-install-deps") ||
+    process.env.HOLLOW_NO_INSTALL_DEPS === "1";
+  if (!disabled) {
+    console.log("  Installing them with the system package manager...");
+    if (autoInstallLinuxBuildDeps()) {
+      const stillMissing = missingLinuxBuildPackages();
+      if (stillMissing.length === 0) {
+        console.log("  Linux build dependencies installed.");
+        return;
+      }
+      console.log(`  Still missing after installation: ${stillMissing.join(", ")}.`);
+    } else {
+      console.log("  Automatic installation was not possible (no supported package manager, no sudo, or it failed).");
+    }
+  }
+  for (const line of linuxInstallHint()) console.log(line);
+}
+
 interface LinuxBuildFlags {
   cflags: string[];
   libs: string[];
   /** True when gtk+-3.0 is available, enabling native dialogs and notifications. */
   gtk: boolean;
+  /** True when gstreamer-1.0 + gstreamer-app-1.0 are available, enabling native audio/video. */
+  gst: boolean;
 }
 
-/** X11 + Cairo flags via pkg-config, plus optional GTK 3 + GIO for native dialogs and notifications. */
+/** X11 + Cairo flags via pkg-config, plus optional GTK 3 + GIO and GStreamer 1.0. */
 function linuxBuildFlags(): LinuxBuildFlags {
   const split = (out: string) => out.split(/\s+/).filter(Boolean);
   const cflags = run(["pkg-config", "--cflags", "x11", "cairo"], { capture: true });
   const libs = run(["pkg-config", "--libs", "x11", "cairo"], { capture: true });
   const flags: LinuxBuildFlags =
     cflags.code === 0 && libs.code === 0
-      ? { cflags: split(cflags.out), libs: split(libs.out), gtk: false }
-      : { cflags: [], libs: ["-lX11", "-lcairo"], gtk: false };
+      ? { cflags: split(cflags.out), libs: split(libs.out), gtk: false, gst: false }
+      : { cflags: [], libs: ["-lX11", "-lcairo"], gtk: false, gst: false };
 
   const gtkCflags = run(["pkg-config", "--cflags", "gtk+-3.0"], { capture: true });
   const gtkLibs = run(["pkg-config", "--libs", "gtk+-3.0"], { capture: true });
@@ -324,6 +444,14 @@ function linuxBuildFlags(): LinuxBuildFlags {
     flags.gtk = true;
     flags.cflags = ["-DHOLLOW_HAVE_GTK3", ...flags.cflags, ...split(gtkCflags.out)];
     flags.libs = [...flags.libs, ...split(gtkLibs.out)];
+  }
+
+  const gstCflags = run(["pkg-config", "--cflags", "gstreamer-1.0", "gstreamer-app-1.0"], { capture: true });
+  const gstLibs = run(["pkg-config", "--libs", "gstreamer-1.0", "gstreamer-app-1.0"], { capture: true });
+  if (gstCflags.code === 0 && gstLibs.code === 0) {
+    flags.gst = true;
+    flags.cflags = ["-DHOLLOW_HAVE_GSTREAMER", ...flags.cflags, ...split(gstCflags.out)];
+    flags.libs = [...flags.libs, ...split(gstLibs.out)];
   }
   return flags;
 }
@@ -400,10 +528,16 @@ function buildNativeLibrary(target: DesktopTarget, arch: string): string {
       ]);
     }
 
+    ensureLinuxBuildDeps();
     const linuxFlags = linuxBuildFlags();
     if (!linuxFlags.gtk) {
       console.log("  note: gtk+-3.0 not found via pkg-config; Linux file dialogs and notifications are disabled.");
       console.log("        Install libgtk-3-dev (Debian/Ubuntu) or gtk3-devel (Fedora) to enable them.");
+    }
+    if (!linuxFlags.gst) {
+      console.log("  note: gstreamer-1.0 + gstreamer-app-1.0 not found via pkg-config; Linux audio/video playback is disabled.");
+      console.log("        Install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev (Debian/Ubuntu)");
+      console.log("        or gstreamer1-devel gstreamer1-plugins-base-devel (Fedora) to enable it.");
     }
 
     output = join(outDir, nativeLibName("linux", arch));
@@ -434,8 +568,8 @@ function buildNativeLibrary(target: DesktopTarget, arch: string): string {
       target === "linux"
         ? [
             "Hollow: Linux build failed (see the compiler output above).",
-            "  Missing X11/Xlib.h, cairo/cairo.h or gtk/gtk.h means the dev packages are not installed:",
-            "    sudo apt install build-essential libx11-dev libcairo2-dev libgtk-3-dev pkg-config",
+            "  Missing X11/Xlib.h, cairo/cairo.h, gtk/gtk.h or gst/gst.h means the dev packages are not installed:",
+            "    sudo apt install build-essential libx11-dev libcairo2-dev libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev pkg-config",
           ]
         : [
             "Hollow: Windows build failed (see the compiler output above).",

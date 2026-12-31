@@ -56,7 +56,7 @@ The TypeScript runtime handles application logic and component execution. Native
 
 ## Quick start (Windows and Linux)
 
-Requirements: Bun 1.1+, plus either MinGW-w64 GCC (Windows) or gcc with the X11, Cairo and GTK 3 development headers (Linux). Without GTK 3 the Linux backend still builds, but native file dialogs and notifications are disabled.
+Requirements: Bun 1.1+, plus either MinGW-w64 GCC (Windows) or gcc with the X11, Cairo and GTK 3 development headers (Linux). Optional GStreamer 1.0 development headers add native Linux audio/video playback. On Linux, `bun run build` auto-installs missing build packages with the system package manager (apt/dnf/pacman/zypper; pass `--no-install-deps` or set `HOLLOW_NO_INSTALL_DEPS=1` to skip). Without GTK 3 the Linux backend still builds, but native file dialogs and notifications are disabled; without GStreamer, Linux audio/video reports an error asking for the GStreamer runtime packages.
 
 ```sh
 bun install
@@ -304,7 +304,7 @@ Keyed list rules: give each sibling item a stable `key` from its data identity. 
 - [x] Single-file executables with an embedded native library and embedded assets.
 - [ ] Custom font loading on desktop and Android.
 - [ ] SVG rendering.
-- [x] Audio and video playback: `<Audio>` and `<Video>` components over a native media backend. Windows plays audio and video through Media Foundation (no install needed; video frames are silent), other desktop Bun hosts fall back to `ffmpeg`/`ffprobe`/`ffplay` on PATH, and Android/QuickJS report unsupported. `<Video>` ships an editable YouTube-style overlay bar (seek, play/pause, mute, time, fullscreen), hides the bar while autoplaying until the video is hovered or focused, and fullscreen switches the native window plus an in-window viewport overlay.
+- [x] Audio and video playback: `<Audio>` and `<Video>` components over a native media backend. Windows plays audio and video through Media Foundation (no install needed; video frames are silent), Linux plays through GStreamer 1.0 (audio and video frames; uses the default audio sink, no FFmpeg CLI tools), other desktop Bun hosts fall back to `ffmpeg`/`ffprobe`/`ffplay` on PATH, and Android/QuickJS report unsupported. `<Video>` ships an editable YouTube-style overlay bar (seek, play/pause, mute, time, fullscreen), hides the bar while autoplaying until the video is hovered or focused, and fullscreen switches the native window plus an in-window viewport overlay.
 - [ ] Bundled resources and image decoding on Android (QuickJS host).
 - [ ] Image sizing modes, decode failure reporting, and cache invalidation controls.
 - [ ] Font fallback stacks and emoji/color glyph rendering.
@@ -415,7 +415,7 @@ Keyed list rules: give each sibling item a stable `key` from its data identity. 
 
 ### Native Platform Integration
 
-- [x] Linux backend (X11 + Cairo; clipboard through X11 selections; native GTK 3 file/folder dialogs and D-Bus notifications).
+- [x] Linux backend (X11 + Cairo; clipboard through X11 selections; native GTK 3 file/folder dialogs and D-Bus notifications; audio/video through GStreamer 1.0).
 - [ ] macOS backend.
 - [x] Shared native API contract (83 symbols across Windows, Linux and Android).
 - [x] Native open/save/folder dialogs on Windows and Linux (GTK 3 on Linux); Android stubs the symbols and returns unavailable.
@@ -628,7 +628,7 @@ Options: `--target=win32|linux|all` (default: this host's target), `--format=nsi
 | Linux | `deb` | `linux/deb/<package>_<version>_<arch>/DEBIAN/control` plus `usr/bin`, `.desktop` entry and icon | `<package>_<version>_<arch>.deb` | `dpkg-deb` |
 | Linux | `appimage` | `linux/appimage/<Name>.AppDir` with `AppRun`, `usr/bin`, `.desktop` and PNG icon | `<Name>-<version>-<arch>.AppImage` | `appimagetool` (and FUSE, or `APPIMAGE_EXTRACT_AND_RUN=1`) |
 
-Metadata comes from `package.json` `"hollow"` (`name`, `appName`, `version`, `description`, `publisher`, `copyright`, `homepage`, `icon`) or `package.json` fallbacks; `--name` and `--version` override it. Windows uses a `.ico` icon (auto-detected at `assets/icon.ico`, `icon.ico`, `build/icon.ico`, `resources/icon.ico`, `assets/app.ico`, `app.ico`); Linux uses a `.png` (`assets/icon.png`, `icon.png`, `build/icon.png`, `resources/icon.png`, ...) and generates a 256x256 fallback PNG when none exists. When a tool is missing, the definition is still written, the exact finishing command and the install steps for the missing tool are printed, and the command exits non-zero so CI notices. `--install-tools` runs those install steps before packaging: NSIS through winget/choco/scoop, the .NET SDK plus `dotnet tool install --global wix`, `dpkg-dev`/`dpkg` through the Linux package manager (via `sudo -n`), and appimagetool downloaded into `~/.local/bin`; it also accepts the WiX v7+ Open Source Maintenance Fee EULA with `wix eula accept wix7`, so only pass `--install-tools` if you agree to that license. Hollow also checks the tools' usual install locations after installing. `build/` is gitignored and can be deleted once `dist/` has the installers. The Linux backends must be built on Linux (with gcc/X11/Cairo, plus optional GTK 3 for dialogs and notifications) to produce a runnable `dist/<Name>`; the NSIS/WiX/Linux definitions and staging are generated on any host.
+Metadata comes from `package.json` `"hollow"` (`name`, `appName`, `version`, `description`, `publisher`, `copyright`, `homepage`, `icon`) or `package.json` fallbacks; `--name` and `--version` override it. Windows uses a `.ico` icon (auto-detected at `assets/icon.ico`, `icon.ico`, `build/icon.ico`, `resources/icon.ico`, `assets/app.ico`, `app.ico`); Linux uses a `.png` (`assets/icon.png`, `icon.png`, `build/icon.png`, `resources/icon.png`, ...) and generates a 256x256 fallback PNG when none exists. When a tool is missing, the definition is still written, the exact finishing command and the install steps for the missing tool are printed, and the command exits non-zero so CI notices. `--install-tools` runs those install steps before packaging: NSIS through winget/choco/scoop, the .NET SDK plus `dotnet tool install --global wix`, `dpkg-dev`/`dpkg` through the Linux package manager (via `sudo -n`), and appimagetool downloaded into `~/.local/bin`; it also accepts the WiX v7+ Open Source Maintenance Fee EULA with `wix eula accept wix7`, so only pass `--install-tools` if you agree to that license. Hollow also checks the tools' usual install locations after installing. `build/` is gitignored and can be deleted once `dist/` has the installers. The Linux backends must be built on Linux (with gcc/X11/Cairo, plus optional GTK 3 for dialogs and notifications and GStreamer 1.0 for audio/video) to produce a runnable `dist/<Name>`; the NSIS/WiX/Linux definitions and staging are generated on any host.
 
 ### Dev mode
 
@@ -855,7 +855,7 @@ Notes:
 
 - The package entrypoint and component exports are in place, but this is not yet a published npm package. Use the GitHub install command above.
 - A native library must be built from the repository for the target OS/architecture with `bun run build` (Windows `hollow.dll` or Linux `libhollow-linux-<arch>.so`, written to `Core/build/`). Prebuilt libraries are not published yet, and macOS has no backend.
-- The Linux backend is usable for development (X11 + Cairo). Clipboard (X11 selection), file dialogs, folder picker and notifications are supported when built against GTK 3 and a running D-Bus notification service; the system tray is Windows-only. Android exports the dialog/notification/tray symbols as stubs that report unavailable. See [docs/DESKTOP.md](docs/DESKTOP.md) for the feature table and verification status.
+- The Linux backend is usable for development (X11 + Cairo). Clipboard (X11 selection), file dialogs, folder picker and notifications are supported when built against GTK 3 and a running D-Bus notification service; audio and video are supported when built against GStreamer 1.0 and need the GStreamer runtime plugins for the codec in use; the system tray is Windows-only. Android exports the dialog/notification/tray symbols as stubs that report unavailable. See [docs/DESKTOP.md](docs/DESKTOP.md) for the feature table and verification status.
 - Text controls are an early implementation. Selection, clipboard integration, IME composition, visual caret/selection rendering, multiline wrapping, and native accessibility semantics are still pending.\n- The current Select is an inline dropdown prototype, not yet a fully featured native popup.
 - Persistent storage is file-backed on Bun desktop builds only. Android/QuickJS have no storage callbacks yet, so `storage`, `useStoredState` and `createSettings` keep values in memory for the session there (`storage.persistent === false`).
 - The component library is intentionally small and evolving. Do not treat the current API as stable until the package reaches a tagged release.
