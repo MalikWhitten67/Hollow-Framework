@@ -845,6 +845,7 @@ Notes:
 - Dialogs are modal and block the calling JS frame until the user picks a file or cancels; `openFileDialog` returns `null` on cancel.
 - Notifications and the tray icon need a running Hollow window (the tray icon is anchored to its window handle) and are removed when the window closes.
 - Tray balloon notifications follow Windows notification settings: they can appear as a toast or in the Action Center, or be suppressed silently while `showNotification` still resolves `true`.
+- Windows 11 places new tray icons in the hidden-icons overflow (the `^` button next to the clock) by default; pin the app under Settings > Personalization > Taskbar > Other system tray apps to keep it on the visible taskbar.
 
 ### Current package limitations
 

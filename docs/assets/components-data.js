@@ -2124,6 +2124,7 @@ useEffect(() => {
     notes: [
       "On non-Windows Bun hosts the dialogs reject, notifications and tray resolve <code>false</code>, and <code>onTrayEvent</code> is a no-op — guard or ignore the return values so the app still runs.",
       "Tray events arrive through a window message and are drained each tick by the runtime, so your listener runs on the main flow.",
+    "Windows 11 places new tray icons in the hidden-icons overflow (<code>^</code> next to the clock) by default; pin the app under Taskbar settings to keep it on the visible taskbar.",
     ],
   },
   {
