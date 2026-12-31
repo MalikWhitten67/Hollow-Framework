@@ -129,10 +129,12 @@ Options: `--target=win32|linux|all` (default: this host's target), `--format=nsi
 | --- | --- | --- | --- | --- |
 | Windows | `nsis` | `windows/nsis/<Name>.nsi` — per-user install in `%LOCALAPPDATA%\Programs\<Name>`, Start Menu and Desktop shortcuts, uninstaller and Add/Remove Programs entries | `<Name>-<version>-setup.exe` | `makensis` (NSIS 3) |
 | Windows | `msi` | `windows/msi/<Name>.wxs` — WiX v4 per-user MSI with deterministic UpgradeCode/component GUIDs and a Start Menu shortcut | `<Name>-<version>-<arch>.msi` | `wix` (WiX v4+, e.g. `dotnet tool install --global wix`) |
-| Linux | `deb` | `linux/deb/<package>_<version>_<arch>/` with `DEBIAN/control`, `usr/bin/<Name>`, `.desktop` entry and `usr/share/pixmaps/<package>.png` | `<package>_<version>_<arch>.deb` | `dpkg-deb` (`--root-owner-group`) |
-| Linux | `appimage` | `linux/appimage/<Name>.AppDir` with `AppRun`, `usr/bin/<Name>`, `.desktop` entry and root PNG icon | `<Name>-<version>-<arch>.AppImage` | `appimagetool` (FUSE, or `APPIMAGE_EXTRACT_AND_RUN=1`) |
+| Linux | `deb` | `linux/deb/<package>_<version>_<arch>/` with `DEBIAN/control` (GTK 3/GStreamer `Depends`, codec `Recommends`), `usr/bin/<Name>`, `.desktop` entry and `usr/share/pixmaps/<package>.png` | `<package>_<version>_<arch>.deb` | `dpkg-deb` (`--root-owner-group`) |
+| Linux | `appimage` | `linux/appimage/<Name>.AppDir` with `AppRun`, `usr/bin/<Name>`, `.desktop` entry, root PNG icon and, on a Linux host with GStreamer, `usr/lib/hollow-gstreamer/` | `<Name>-<version>-<arch>.AppImage` | `appimagetool` (FUSE, or `APPIMAGE_EXTRACT_AND_RUN=1`) |
 
 Metadata comes from `package.json` `"hollow"` (`name`, `appName`, `version`, `description`, `publisher`, `copyright`, `homepage`, `icon`) with `package.json` fallbacks; `--name` and `--version` override it. Windows uses a `.ico` icon (auto-detected at `assets/icon.ico`, `icon.ico`, `build/icon.ico`, `resources/icon.ico`, `assets/app.ico`, `app.ico`); Linux uses a `.png` (`assets/icon.png`, `icon.png`, `build/icon.png`, `resources/icon.png`, ...) and generates a 256x256 fallback PNG when none is found. When a required tool is missing, the definition/staging tree is still written, the exact finishing command is printed, and the command exits non-zero; per-format failures warn and continue with the remaining formats. The missing tools are listed at the end with the commands to install them (`winget install NSIS.NSIS`, `choco install nsis`/`scoop install nsis`, the .NET SDK plus `dotnet tool install --global wix`, `apt-get install dpkg-dev`/`dnf install dpkg`/`pacman -S dpkg`, or the appimagetool download to `~/.local/bin`). Pass `--install-tools` to run those install commands automatically before packaging: NSIS through winget/choco/scoop, the .NET SDK and `wix` through `dotnet tool install --global wix`, `dpkg-deb` through the system package manager (using `sudo -n`, so run as root or have passwordless sudo), and appimagetool downloaded from the AppImage GitHub release into `~/.local/bin`. `--install-tools` also runs `wix eula accept wix7` for WiX v7+, which accepts the Open Source Maintenance Fee EULA on your behalf (only use the flag if you agree to it); without the flag, a WiX EULA failure prints that command for you to run once yourself. `build/` is gitignored and can be deleted once `dist/` holds the installers. The executable must be built on its target platform (the Linux backend needs gcc/X11/Cairo on Linux), while the installer definitions and staging trees are generated on any host.
+
+Linux installers carry the media stack so an installed app plays audio and video without extra manual steps. The `.deb` writes `Depends: libx11-6, libcairo2, libgtk-3-0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good` and `Recommends: gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav` in `DEBIAN/control`; apt installs Recommends by default, so a normal install adds H.264/AAC decoding without making the package fail on repositories that lack those codec packages. When packaging runs on Linux with a GStreamer 1.0 runtime installed, the AppDir also gets `usr/lib/hollow-gstreamer/`: a curated plugin set (core elements, playback, app, auto-detect, audio/video conversion and scaling, parsers, MP4/Matroska/OGG/MP3/WAV/Vorbis/Theora/Opus/VPX/FLAC, Soup HTTP, libav, PulseAudio/ALSA/OSS), `libgstreamer-1.0`/`libgstapp-1.0`, the `gst-plugin-scanner`, and the plugins' non-system codec/audio/network library dependencies (found with `ldd`) flattened into `usr/lib/hollow-gstreamer/lib/`. Desktop libraries (glibc/compiler runtime, X11/GL/Wayland, GTK 3, cairo/fonts, glib, D-Bus, zlib/bz2/lzma/zstd and similar) still come from the host. `AppRun` exports `LD_LIBRARY_PATH`, `GST_PLUGIN_SYSTEM_PATH_1_0`, `GST_PLUGIN_SCANNER` and a per-app `GST_REGISTRY_1_0` under `${XDG_CACHE_HOME:-$HOME/.cache}` only when the bundle directory exists, so an AppImage staged without GStreamer falls back to the system runtime. Plugins missing on the packaging host (for example `libgstlibav.so` without `gstreamer1.0-libav`) are listed in a packaging note, and plugins with unresolved `ldd` dependencies are skipped with a warning.
 
 ### Dev mode and hot reload
 
@@ -757,6 +759,22 @@ Verified in the Linux workspace:
   builds. The build-script runtime-plugin auto-install path was not exercised
   there (no bun or sudo in the WSL image). Not yet exercised on a bare-metal
   desktop or with a hardware-accelerated video sink.
+- Linux installers, exercised in WSL (Ubuntu 24.04, Bun 1.5.0, copied to a
+  Linux-filesystem temp folder because DrvFs gives `dpkg-deb` a 0777 control
+  directory): `bun scripts/installers.ts --target=linux --format=deb,appimage
+  --skip-build --arch=x64 --install-tools` downloaded `appimagetool` into
+  `~/.local/bin`, built `dist/hollow_0.1.0_amd64.deb` (`dpkg-deb --info`
+  confirmed the `Depends`/`Recommends` lines and `--contents` the payload) and
+  `dist/HollowDemo-0.1.0-x64.AppImage`. On that host the AppImage bundled 31
+  plugins, 29 libraries and the scanner (16.8 MB, AppDir 18 MB); the media
+  harness passed all 10 parts when run through `APPIMAGE_EXTRACT_AND_RUN=1` with
+  all `GST_*` variables unset, and `LD_DEBUG=libs` showed `libgstreamer-1.0`,
+  `libgstapp-1.0`, `libpulsecommon` and `libvpx` plus every plugin loading from
+  the extracted `usr/lib/hollow-gstreamer/` folder with no `libgst*` loaded from
+  outside the bundle; the registry was created in `~/.cache`. The host had no
+  `gstreamer1.0-libav`, so the packaging note listed `libgstlibav.so` and
+  bundling of libav (H.264/AAC in an AppImage) was not exercised. A real
+  Windows NSIS/MSI build with the tools installed has not been run yet.
 - Crash log: three throwaway apps (error thrown while modules load, error
   thrown in a timer, rejected promise) built with `bun run build` each exited 1
   and wrote `$XDG_STATE_HOME/hollow/logs/<App>.log` with timestamp, platform,

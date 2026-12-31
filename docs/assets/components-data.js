@@ -1551,7 +1551,7 @@ const [selected, setSelected] = useState<DataTableKey[]>([]);
 </div>`,
     notes: [
       "With no children the component is headless and only runs the player; use <code>useMediaPlayer(options)</code> directly if you need playback state outside JSX.",
-      "On Windows the native engine (Media Foundation) is used and on Linux GStreamer 1.0 plays through the default audio sink (no FFmpeg CLI tools). On other Bun hosts the FFmpeg CLI pair (<code>ffplay</code>/<code>ffprobe</code>) must be on PATH; where no backend exists the player reports the unsupported status.",
+      "On Windows the native engine (Media Foundation) is used and on Linux GStreamer 1.0 plays through the default audio sink (no FFmpeg CLI tools). Linux installers include the GStreamer runtime: the <code>.deb</code> depends on the GStreamer packages and the AppImage bundles the runtime and codec plugins. On other Bun hosts the FFmpeg CLI pair (<code>ffplay</code>/<code>ffprobe</code>) must be on PATH; where no backend exists the player reports the unsupported status.",
     ],
   },
   {
@@ -1599,7 +1599,7 @@ const [selected, setSelected] = useState<DataTableKey[]>([]);
       "Keyboard: when the video has focus, Space/Enter toggles play, the arrow keys seek 5 seconds, F toggles fullscreen and Escape exits fullscreen.",
       "Fullscreen makes this video a fixed viewport overlay and asks the window backend to go fullscreen. Only one video can own fullscreen at a time; unmounting it exits fullscreen.",
       "With <code>controls={false}</code> no control elements or Tab stops are rendered. With a custom controls function, wire <code>api.activeHandlers</code> onto your focusable controls so focus keeps the bar visible.",
-      "Video frames arrive as image frames through the media host. On Windows video is silent (audio comes from the native audio path); on Linux GStreamer plays the video's audio track too (requires GStreamer 1.0 runtime plugins). A missing codec is reported by name with the package install hint, and <code>bun run build</code> installs the common runtime codec packages automatically.",
+      "Video frames arrive as image frames through the media host. On Windows video is silent (audio comes from the native audio path); on Linux GStreamer plays the video's audio track too (requires GStreamer 1.0 runtime plugins). A missing codec is reported by name with the package install hint, <code>bun run build</code> installs the common runtime codec packages automatically, and Linux installers carry the GStreamer runtime (the <code>.deb</code> declares the GStreamer and codec packages, the AppImage bundles GStreamer and its plugin libraries).",
     ],
   },
   {

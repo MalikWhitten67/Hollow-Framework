@@ -43,7 +43,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { deflateSync } from "node:zlib";
 
 const frameworkRoot = resolve(import.meta.dir, "..");
@@ -71,6 +71,10 @@ With --skip-build an existing dist/<Name>[.exe] is packaged as-is.
 
 Windows: writes <Name>.nsi and <Name>.wxs definitions and runs makensis / wix.
 Linux:   stages a .deb tree and <Name>.AppDir and runs dpkg-deb / appimagetool.
+         Linux installers include the media stack: the .deb declares the GTK 3,
+         GStreamer and codec packages as Depends/Recommends, and the AppImage
+         bundles the GStreamer runtime, plugins and their codec libraries when
+         the packaging host has them (AppRun points GStreamer at the bundle).
 Definitions are kept under build/installers/ when a tool is missing; the exact
 install commands for each missing tool are printed at the end of the run.`;
 
@@ -921,6 +925,303 @@ function linuxArch(arch: "x64" | "arm64"): string {
   return arch === "arm64" ? "arm64" : "amd64";
 }
 
+// GStreamer / desktop runtime dependencies for Linux installers -------------
+
+/** Debian/Ubuntu runtime packages for the GUI stack the Linux backend links. */
+const DEB_RUNTIME_DEPENDS = ["libx11-6", "libcairo2", "libgtk-3-0"];
+/** GStreamer runtime libraries and the plugins a playbin pipeline needs. */
+const DEB_GST_DEPENDS = [
+  "libgstreamer1.0-0",
+  "libgstreamer-plugins-base1.0-0",
+  "gstreamer1.0-plugins-base",
+  "gstreamer1.0-plugins-good",
+];
+/** Extra codecs are recommends (apt installs them by default); libav has H.264/AAC. */
+const DEB_GST_RECOMMENDS = [
+  "gstreamer1.0-plugins-bad",
+  "gstreamer1.0-plugins-ugly",
+  "gstreamer1.0-libav",
+];
+
+/** GStreamer plugins copied into AppImages (by file name; missing ones are skipped). */
+const APPIMAGE_GST_PLUGIN_FILES = [
+  "libgstcoreelements.so",
+  "libgstplayback.so",
+  "libgstapp.so",
+  "libgstautodetect.so",
+  "libgstaudioconvert.so",
+  "libgstaudioresample.so",
+  "libgstaudiorate.so",
+  "libgstvolume.so",
+  "libgstvideoconvert.so",
+  "libgstvideoscale.so",
+  "libgstvideoconvertscale.so",
+  "libgstvideorate.so",
+  "libgsttypefindfunctions.so",
+  "libgstrawparse.so",
+  "libgstaudioparsers.so",
+  "libgstvideoparsersbad.so",
+  "libgstdeinterlace.so",
+  "libgstsubparse.so",
+  "libgstisomp4.so",
+  "libgstmatroska.so",
+  "libgstogg.so",
+  "libgstvorbis.so",
+  "libgsttheora.so",
+  "libgstopus.so",
+  "libgstvpx.so",
+  "libgstflac.so",
+  "libgstwavparse.so",
+  "libgstmpg123.so",
+  "libgstid3demux.so",
+  "libgsticydemux.so",
+  "libgstapetag.so",
+  "libgstsoup.so",
+  "libgstlibav.so",
+  "libgstpulseaudio.so",
+  "libgstalsa.so",
+  "libgstossaudio.so",
+];
+
+/** Plugins whose absence on the packaging host is worth a note. */
+const APPIMAGE_GST_EXPECTED_PLUGINS = [
+  "libgstcoreelements.so",
+  "libgstplayback.so",
+  "libgstisomp4.so",
+  "libgstmatroska.so",
+  "libgstvpx.so",
+  "libgstsoup.so",
+  "libgstlibav.so",
+];
+
+/**
+ * Libraries an AppImage takes from the host desktop instead of bundling:
+ * glibc/compiler runtime, the X11/GL/Wayland stack, GTK 3 + fonts/cairo,
+ * glib and basic plumbing. Everything else a bundled plugin needs (codec,
+ * demuxer, audio and network libraries) is copied into the AppDir.
+ */
+const APPIMAGE_SYSTEM_LIB = new RegExp(
+  "^(?:" +
+    [
+      "ld-linux.*",
+      "linux-vdso.*",
+      "libc",
+      "libm",
+      "libdl",
+      "libpthread",
+      "librt",
+      "libresolv",
+      "libutil",
+      "libnsl",
+      "libanl",
+      "libgcc_s",
+      "libstdc\\+\\+",
+      "libatomic",
+      "libX11.*",
+      "libXau",
+      "libXdmcp",
+      "libXext",
+      "libXfixes",
+      "libXi",
+      "libXrender",
+      "libXtst",
+      "libXv",
+      "libxcb.*",
+      "libGL",
+      "libGLX",
+      "libGLdispatch",
+      "libEGL",
+      "libGLESv2",
+      "libdrm",
+      "libgbm",
+      "libwayland.*",
+      "libxkbcommon",
+      "libepoxy",
+      "libgtk-3",
+      "libgdk-3",
+      "libatk.*",
+      "libgdk_pixbuf",
+      "libpango.*",
+      "libcairo.*",
+      "libfontconfig",
+      "libfreetype",
+      "libharfbuzz",
+      "libgraphite2",
+      "libthai",
+      "libdatrie",
+      "libfribidi",
+      "libpng16",
+      "libjpeg",
+      "libpixman-1",
+      "libgraphene-1.0",
+      "libglib-2.0",
+      "libgobject-2.0",
+      "libgio-2.0",
+      "libgmodule-2.0",
+      "libgthread-2.0",
+      "libz",
+      "libbz2",
+      "liblzma",
+      "liblz4",
+      "libzstd",
+      "libexpat",
+      "libffi",
+      "libpcre2-8",
+      "libselinux",
+      "libmount",
+      "libblkid",
+      "libcap",
+      "libsystemd",
+      "libudev",
+      "libgudev-1.0",
+      "libdbus-1",
+      "libapparmor",
+      "libgcrypt",
+      "libgpg-error",
+      "libbsd",
+      "libmd",
+      "libicu.*",
+      "libncurses.*",
+      "libtinfo",
+      "libslang",
+      "libaa",
+    ].join("|") +
+    ")\\.so(?:\\.|$)",
+);
+
+interface GStreamerRuntime {
+  pluginDir: string;
+  libDir: string;
+  scanner: string | null;
+}
+
+/** Locates the GStreamer runtime (plugins, libraries, scanner) on this Linux host. */
+function findGStreamerRuntime(): GStreamerRuntime | null {
+  if (process.platform !== "linux") return null;
+  const pluginDirCandidates: string[] = [];
+  const pkgConfig = findTool("pkg-config");
+  if (pkgConfig) {
+    const captured = runToolCapture([pkgConfig, "--variable=pluginsdir", "gstreamer-1.0"]);
+    const dir = captured.code === 0 ? captured.output.trim() : "";
+    if (dir) pluginDirCandidates.push(dir);
+  }
+  for (const multiarch of ["x86_64-linux-gnu", "aarch64-linux-gnu", "arm-linux-gnueabihf"]) {
+    pluginDirCandidates.push(`/usr/lib/${multiarch}/gstreamer-1.0`);
+  }
+  pluginDirCandidates.push("/usr/lib64/gstreamer-1.0", "/usr/lib/gstreamer-1.0", "/usr/local/lib/gstreamer-1.0");
+  const pluginDir = pluginDirCandidates.find((dir) => existsSync(join(dir, "libgstcoreelements.so")));
+  if (!pluginDir) return null;
+  const libDir = dirname(pluginDir);
+  const scannerCandidates = [
+    join(libDir, "gstreamer1.0", "gstreamer-1.0", "gst-plugin-scanner"),
+    "/usr/libexec/gstreamer-1.0/gst-plugin-scanner",
+    "/usr/lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner",
+  ];
+  const scanner = scannerCandidates.find((path) => existsSync(path)) ?? null;
+  return { pluginDir, libDir, scanner };
+}
+
+/** Resolves a file's shared-library closure with `ldd`. */
+function sharedLibraryClosure(file: string): { libs: Map<string, string>; missing: string[] } | null {
+  const ldd = findTool("ldd") ?? (existsSync("/usr/bin/ldd") ? "/usr/bin/ldd" : null);
+  if (!ldd) return null;
+  const { code, output } = runToolCapture([ldd, file]);
+  if (code !== 0 && !output.trim()) return null;
+  const libs = new Map<string, string>();
+  const missing: string[] = [];
+  for (const raw of output.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.includes("linux-vdso")) continue;
+    const notFound = /^(\S+)\s*=>\s*not found/.exec(line);
+    if (notFound) {
+      missing.push(notFound[1]);
+      continue;
+    }
+    const arrow = /^(\S+)\s*=>\s*(\/\S+)/.exec(line);
+    if (arrow) {
+      libs.set(arrow[1], arrow[2]);
+      continue;
+    }
+    const direct = /^(\/\S+)/.exec(line);
+    if (direct) libs.set(basename(direct[1]), direct[1]);
+  }
+  return { libs, missing };
+}
+
+
+/**
+ * Copies the GStreamer runtime (selected plugins, GStreamer libraries, the
+ * plugin scanner and the non-system libraries they link) into the AppDir.
+ * Returns null when no GStreamer runtime is installed on this host.
+ */
+function bundleGStreamerForAppImage(
+  appDir: string,
+): { plugins: number; libs: number; bytes: number; skipped: string[]; missingPlugins: string[] } | null {
+  const runtime = findGStreamerRuntime();
+  if (!runtime) return null;
+  const bundleRoot = join(appDir, "usr", "lib", "hollow-gstreamer");
+  const bundleLibDir = join(bundleRoot, "lib");
+  const bundlePluginDir = join(bundleLibDir, "gstreamer-1.0");
+  mkdirSync(bundlePluginDir, { recursive: true });
+
+  const libs = new Map<string, string>();
+  const skipped: string[] = [];
+  const addClosure = (file: string): boolean => {
+    const closure = sharedLibraryClosure(file);
+    if (!closure || closure.missing.length > 0) return false;
+    for (const [name, source] of closure.libs) {
+      if (APPIMAGE_SYSTEM_LIB.test(name)) continue;
+      if (!libs.has(name)) libs.set(name, source);
+    }
+    return true;
+  };
+
+  // The Hollow library itself links libgstreamer + libgstapp; copy them even
+  // when no selected plugin happens to depend on them.
+  for (const name of ["libgstreamer-1.0.so.0", "libgstapp-1.0.so.0"]) {
+    const source = join(runtime.libDir, name);
+    if (!existsSync(source)) continue;
+    addClosure(source);
+    libs.set(name, source);
+  }
+
+  let bytes = 0;
+  let plugins = 0;
+  for (const plugin of APPIMAGE_GST_PLUGIN_FILES) {
+    const source = join(runtime.pluginDir, plugin);
+    if (!existsSync(source)) continue;
+    if (!addClosure(source)) {
+      skipped.push(plugin);
+      continue;
+    }
+    const dest = join(bundlePluginDir, plugin);
+    copyFileSync(source, dest);
+    bytes += statSync(dest).size;
+    plugins++;
+  }
+
+  // Every library goes flat into the bundle lib dir: LD_LIBRARY_PATH is
+  // searched before a library's own RUNPATH, so private helpers such as
+  // libpulsecommon are found from the bundle even when RUNPATH names a
+  // system directory.
+  for (const [name, source] of libs) {
+    const dest = join(bundleLibDir, name);
+    copyFileSync(source, dest);
+    bytes += statSync(dest).size;
+  }
+
+  if (runtime.scanner) {
+    const scannerDest = join(bundleRoot, "libexec", "gst-plugin-scanner");
+    mkdirSync(dirname(scannerDest), { recursive: true });
+    copyFileSync(runtime.scanner, scannerDest);
+    chmodSync(scannerDest, 0o755);
+    bytes += statSync(scannerDest).size;
+  }
+
+  const missingPlugins = APPIMAGE_GST_EXPECTED_PLUGINS.filter((plugin) => !existsSync(join(runtime.pluginDir, plugin)));
+  return { plugins, libs: libs.size, bytes, skipped, missingPlugins };
+}
+
 function buildDeb(info: AppInfo, exePath: string, workDir: string, outDir: string, arch: "x64" | "arm64"): string | null {
   const archName = linuxArch(arch);
   const version = debVersion(info.version);
@@ -951,6 +1252,8 @@ function buildDeb(info: AppInfo, exePath: string, workDir: string, outDir: strin
     `Priority: optional`,
     `Architecture: ${archName}`,
     `Maintainer: ${info.maintainer.replace(/[\r\n]+/g, " ")}`,
+    `Depends: ${[...DEB_RUNTIME_DEPENDS, ...DEB_GST_DEPENDS].join(", ")}`,
+    `Recommends: ${DEB_GST_RECOMMENDS.join(", ")}`,
     `Installed-Size: ${installedKb}`,
     ...(info.homepage ? [`Homepage: ${info.homepage}`] : []),
     `Description: ${descriptionLines}`,
@@ -989,12 +1292,38 @@ function buildAppImage(info: AppInfo, exePath: string, workDir: string, outDir: 
   copyFileSync(ensurePngIcon(info, workDir), join(appDir, `${info.debPackage}.png`));
   writeFileSync(join(appDir, `${info.debPackage}.desktop`), desktopEntry(info, info.name, info.debPackage));
 
+  const bundled = bundleGStreamerForAppImage(appDir);
+  if (bundled) {
+    console.log(
+      `  appimage: bundled GStreamer (${bundled.plugins} plugins, ${bundled.libs} libraries, ${(bundled.bytes / 1024 / 1024).toFixed(1)} MB)`,
+    );
+    if (bundled.skipped.length) {
+      console.log(`  appimage: skipped plugins with unresolved dependencies: ${bundled.skipped.join(", ")}`);
+    }
+    if (bundled.missingPlugins.length) {
+      console.log(`  appimage: note: not installed on this host: ${bundled.missingPlugins.join(", ")}`);
+      console.log("            install the GStreamer codec packages (e.g. gstreamer1.0-plugins-bad, gstreamer1.0-libav) and package again to include them.");
+    }
+  } else {
+    console.log("  appimage: note: no GStreamer 1.0 runtime found on this host; the AppImage uses the system GStreamer when present.");
+    console.log("            Run \"hollow package --target=linux --format=appimage\" on Linux with gstreamer1.0-plugins-base/-good installed to bundle it.");
+  }
+
   const appRun = join(appDir, "AppRun");
   writeFileSync(
     appRun,
     [
       "#!/bin/sh",
       'HERE="$(dirname "$(readlink -f "$0")")"',
+      'GST_HOME="$HERE/usr/lib/hollow-gstreamer"',
+      'if [ -d "$GST_HOME/lib/gstreamer-1.0" ]; then',
+      '  export LD_LIBRARY_PATH="$GST_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"',
+      '  export GST_PLUGIN_SYSTEM_PATH_1_0="$GST_HOME/lib/gstreamer-1.0"',
+      '  if [ -x "$GST_HOME/libexec/gst-plugin-scanner" ]; then',
+      '    export GST_PLUGIN_SCANNER="$GST_HOME/libexec/gst-plugin-scanner"',
+      "  fi",
+      `  export GST_REGISTRY_1_0="\${XDG_CACHE_HOME:-$HOME/.cache}/${info.debPackage}-gstreamer-registry.bin"`,
+      "fi",
       `exec "$HERE/usr/bin/${info.name}" "$@"`,
       "",
     ].join("\n"),

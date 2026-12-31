@@ -124,7 +124,7 @@ bun run demo</code></pre>
         <p><code>bun run build</code> compiles the native backend into <code>Core/build/</code> and emits a single-file executable into <code>dist/</code> with the native library embedded (on Linux it auto-installs missing X11/Cairo/GTK 3/GStreamer development packages and GStreamer runtime codec plugins through the system package manager, prompting for sudo when needed). <code>bun run demo</code> opens the showcase window directly with Bun. For hot reload, use <code>bun run dev</code> instead.</p>
 
         <div class="callout">
-          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 331 tests across 21 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
+          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 333 tests across 22 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
         </div>
 
         <p>Next: see <a href="#architecture">how the pieces fit</a>, or jump straight to the <a href="#inline-app">inline app demo</a>. The full props-and-examples listing lives in the <a href="components.html">component reference</a>.</p>
@@ -443,7 +443,7 @@ bun run dev</code></pre>
               <tr><td><code>bun run build:android</code></td><td>Generates <code>build/android/</code> from the Gradle template, bundles the app and runtime for QuickJS into <code>assets/hollow-app.js</code>, and runs <code>gradle assembleDebug</code> when Gradle is available.</td></tr>
               <tr><td><code>bun run package</code></td><td>Builds desktop installers: NSIS and MSI on Windows, <code>.deb</code> and AppImage on Linux. Flags: <code>--target</code>, <code>--format</code>, <code>--arch</code>, <code>--skip-build</code>, <code>--install-tools</code>, <code>--app-root</code>, <code>--name</code>, <code>--version</code>.</td></tr>
               <tr><td><code>bun run typecheck</code></td><td>Runs <code>tsc --noEmit</code> over the project.</td></tr>
-              <tr><td><code>bun run test</code></td><td>Runs 331 tests across 21 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
+              <tr><td><code>bun run test</code></td><td>Runs 333 tests across 22 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
               <tr><td><code>bun run create-app &lt;folder&gt;</code></td><td>Scaffolds a new app folder. Options: <code>--template</code>, <code>--name</code>, <code>--hollow</code>, <code>--force</code>, <code>--no-install</code>.</td></tr>
               <tr><td><code>hollow &lt;command&gt;</code></td><td>Installed CLI bin. Commands: <code>dev</code>, <code>build</code>, <code>build:android</code>, <code>package</code>, <code>create</code>, <code>--version</code>, <code>--help</code>. <code>dev</code>, <code>build</code> and <code>package</code> accept <code>--app-root=&lt;dir&gt;</code>.</td></tr>
             </tbody>
@@ -484,7 +484,7 @@ Core/
   quickjs/            QuickJS host + hollow_quickjs.c bridge + vendored QuickJS
 scripts/              build.ts, dev.ts, cli.ts, create-app.ts, installers.ts
 demo/app.tsx          one demo app for Windows, Linux and Android
-test/                 331 tests, stub backend, CSS native harness
+test/                 333 tests, stub backend, CSS native harness
 docs-md/              DESKTOP.md, ANDROID-POC.md, CSS-COMPATIBILITY.md
 docs/                 this static site: index.html, components.html, guides.html, assets/</code></pre>
         </div>
@@ -872,7 +872,7 @@ export function SavedNote() {
               <tr><td><strong>Linux</strong></td><td><code>Core/linux/linux.c</code>, <code>linux_media.c</code></td><td>X11 + Cairo, optional GTK 3 + GIO, GStreamer 1.0</td><td>Bun FFI. Cairo drawing, X11 clipboard, native GTK 3 file/folder dialogs, D-Bus notifications, GStreamer 1.0 audio/video (no FFmpeg CLI). Without GTK 3 dialogs and notifications return unavailable; without GStreamer media reports an install hint.</td></tr>
               <tr><td><strong>Android POC</strong></td><td><code>Core/android/android.c</code>, <code>android_jni.c</code>, <code>CMakeLists.txt</code></td><td>NDK software rasterizer into <code>ANativeWindow</code></td><td>QuickJS instead of Bun. <code>SurfaceView</code> input via JNI; 5x7 bitmap font; images not decoded.</td></tr>
               <tr><td><strong>QuickJS bridge</strong></td><td><code>Core/quickjs/hollow_quickjs.c</code></td><td>JS host glue</td><td>Installs <code>__hollowNative</code> wrappers for the ABI and <code>__hollowHost</code> (<code>platform</code>, timers, <code>log</code>, <code>now</code>).</td></tr>
-              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 83 symbols so the 331 tests run without a native library.</td></tr>
+              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 83 symbols so the 333 tests run without a native library.</td></tr>
             </tbody>
           </table>
         </div>
@@ -971,14 +971,15 @@ bun run package --skip-build --format=deb</code></pre>
             <tbody>
               <tr><td><strong>NSIS</strong> <code>-setup.exe</code></td><td>Windows</td><td><code>build/installers/windows/nsis/</code></td><td><code>makensis</code>. Per-user install under <code>%LOCALAPPDATA%\Programs\&lt;Name&gt;</code>, Start Menu shortcut, uninstall registry entries. Output: <code>dist/&lt;Name&gt;-&lt;version&gt;-setup.exe</code>.</td></tr>
               <tr><td><strong>WiX MSI</strong></td><td>Windows</td><td><code>build/installers/windows/msi/</code></td><td><code>wix build</code>. Per-user MSI with stable deterministic UpgradeCode and component GUIDs. Output: <code>dist/&lt;Name&gt;-&lt;version&gt;-&lt;arch&gt;.msi</code>. WiX v6+ needs <code>wix eula accept wix&lt;major&gt;</code>.</td></tr>
-              <tr><td><strong>Debian</strong> <code>.deb</code></td><td>Linux</td><td><code>build/installers/linux/deb/&lt;pkg&gt;_&lt;version&gt;_&lt;arch&gt;/</code></td><td><code>dpkg-deb --build --root-owner-group</code>. Includes <code>DEBIAN/control</code>, <code>usr/bin/&lt;Name&gt;</code>, a <code>.desktop</code> entry and a 256px PNG. Output: <code>dist/&lt;pkg&gt;_&lt;version&gt;_&lt;arch&gt;.deb</code>.</td></tr>
-              <tr><td><strong>AppImage</strong></td><td>Linux</td><td><code>build/installers/linux/appimage/&lt;Name&gt;.AppDir</code></td><td><code>appimagetool -n</code> with <code>ARCH</code> and <code>APPIMAGE_EXTRACT_AND_RUN=1</code>. Includes <code>AppRun</code>, <code>usr/bin</code>, <code>.desktop</code> and icon. Output: <code>dist/&lt;Name&gt;-&lt;version&gt;-&lt;arch&gt;.AppImage</code>.</td></tr>
+              <tr><td><strong>Debian</strong> <code>.deb</code></td><td>Linux</td><td><code>build/installers/linux/deb/&lt;pkg&gt;_&lt;version&gt;_&lt;arch&gt;/</code></td><td><code>dpkg-deb --build --root-owner-group</code>. Includes <code>DEBIAN/control</code>, <code>usr/bin/&lt;Name&gt;</code>, a <code>.desktop</code> entry and a 256px PNG. <code>Depends</code> pulls in X11, Cairo, GTK 3, the GStreamer 1.0 runtime and the base/good plugin sets; <code>Recommends</code> adds the bad/ugly/libav codec plugins (H.264/AAC). Output: <code>dist/&lt;pkg&gt;_&lt;version&gt;_&lt;arch&gt;.deb</code>.</td></tr>
+              <tr><td><strong>AppImage</strong></td><td>Linux</td><td><code>build/installers/linux/appimage/&lt;Name&gt;.AppDir</code></td><td><code>appimagetool -n</code> with <code>ARCH</code> and <code>APPIMAGE_EXTRACT_AND_RUN=1</code>. Includes <code>AppRun</code>, <code>usr/bin</code>, <code>.desktop</code>, icon, and on a Linux packaging host <code>usr/lib/hollow-gstreamer/</code> (GStreamer libraries, selected playback/codec plugins, the plugin scanner and their non-system codec/audio/network dependencies, flattened into one library folder). Output: <code>dist/&lt;Name&gt;-&lt;version&gt;-&lt;arch&gt;.AppImage</code>.</td></tr>
             </tbody>
           </table>
         </div>
         <p>Without <code>--skip-build</code> the desktop executable is built first. Missing packaging tools keep the definition in place, print the exact finishing command and install steps, and exit 1; <code>--install-tools</code> attempts the installs first (winget/choco/scoop for NSIS and .NET SDK on Windows, <code>dotnet tool install --global wix</code>, the Linux package manager for <code>dpkg-dev</code>/<code>dpkg</code>, and a download of <code>appimagetool</code> into <code>~/.local/bin</code>). A failing format warns and packaging continues with the rest.</p>
+        <p><strong>Linux media runtime.</strong> The <code>.deb</code> declares <code>libx11-6</code>, <code>libcairo2</code>, <code>libgtk-3-0</code>, <code>libgstreamer1.0-0</code>, <code>libgstreamer-plugins-base1.0-0</code>, <code>gstreamer1.0-plugins-base</code> and <code>gstreamer1.0-plugins-good</code> in <code>Depends</code>, and <code>gstreamer1.0-plugins-bad</code>, <code>gstreamer1.0-plugins-ugly</code> and <code>gstreamer1.0-libav</code> in <code>Recommends</code> (apt installs Recommends by default, adding H.264/AAC decoding). On a Linux packaging host with GStreamer installed, the AppImage bundles the GStreamer runtime: <code>installers.ts</code> locates the plugin directory through <code>pkg-config</code> and the usual multiarch paths, copies a curated plugin set (core elements, playback, app, auto-detect, audio/video conversion and scaling, parsers, MP4/Matroska/OGG/MP3/WAV/Vorbis/Theora/Opus/VPX/FLAC, Soup HTTP, libav, PulseAudio/ALSA/OSS), uses <code>ldd</code> to collect their non-system codec and audio libraries into <code>usr/lib/hollow-gstreamer/lib/</code> flattened next to the plugin scanner, and <code>AppRun</code> exports <code>LD_LIBRARY_PATH</code>, <code>GST_PLUGIN_SYSTEM_PATH_1_0</code>, <code>GST_PLUGIN_SCANNER</code> and a per-app <code>GST_REGISTRY_1_0</code> before starting the app. Desktop libraries (glibc/compiler runtime, X11/GL/Wayland, GTK 3, cairo/fonts, glib, D-Bus, zlib/bz2/lzma/zstd and similar) still come from the host. Without a GStreamer runtime on the packaging host the AppImage is staged without the bundle and <code>AppRun</code> falls back to the system GStreamer; plugins missing on the packaging host (for example <code>libgstlibav.so</code> without <code>gstreamer1.0-libav</code>) are named in a packaging note so you can install them and package again.</p>
         <div class="callout warn">
-          <p><strong>Known testing gap.</strong> Only the Windows host with no NSIS/WiX installed has been exercised so far: the installer definitions are generated and the missing-tool exit path runs, but a real installer build has not been verified end to end. Treat the first full <code>bun run package</code> with the tools installed as the real test.</p>
+          <p><strong>Verification so far.</strong> Linux <code>.deb</code> and AppImage builds were exercised in WSL (Ubuntu 24.04, Bun 1.5.0): <code>dpkg-deb</code> produced the package with the dependency fields, <code>appimagetool</code> produced the AppImage, and <code>APPIMAGE_EXTRACT_AND_RUN=1</code> ran a media harness that passed using only the bundled GStreamer libraries and plugins (the WSL host had no <code>gstreamer1.0-libav</code>, so libav bundling and H.264/AAC in an AppImage were not exercised; <code>--install-tools</code> auto-downloaded <code>appimagetool</code>). Windows NSIS/MSI builds have not yet been run with the tools installed: the definitions and missing-tool exit path are generated, but a real NSIS/WiX build still needs an end-to-end run.</p>
         </div>
 
         <h3>Android APK</h3>
@@ -1014,7 +1015,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           </div>
           <div class="kv">
             <h4>Native test coverage</h4>
-            <p>The 331 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux and Android drawing paths still need manual verification on real machines.</p>
+            <p>The 333 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux and Android drawing paths still need manual verification on real machines.</p>
           </div>
           <div class="kv">
             <h4>Video and media</h4>
@@ -1089,7 +1090,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
     </div>
     <div class="footer-bottom">
       <span>Hollow v0.1.0 &middot; early pre-alpha</span>
-      <span>83 ABI symbols &middot; 331 tests &middot; Windows / Linux / Android</span>
+      <span>83 ABI symbols &middot; 333 tests &middot; Windows / Linux / Android</span>
     </div>
   </div>
 </footer>
