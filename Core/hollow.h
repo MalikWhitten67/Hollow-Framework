@@ -30,6 +30,10 @@ typedef struct HollowCommand {
     int src_w, src_h;
     int text_align;
     int text_wrap;
+    /* Font stack and weight captured from hollow_set_font_family() when the
+       text command was queued (UTF-8, comma-separated CSS families). */
+    char font_family[256];
+    int font_weight;
     /* Affine transform captured from hollow_set_transform() while active.
        x' = a*x + c*y + e, y' = b*x + d*y + f; transform = {a, b, c, d, e, f}. */
     int has_transform;
@@ -210,6 +214,13 @@ HOLLOW_EXPORT int   hollow_get_refresh_rate(void);
 
 /* Text measurement (logical px) */
 HOLLOW_EXPORT int   hollow_measure_text(const char *text, int font_size);
+
+/* Fonts. hollow_register_font registers a font file (TTF/OTF) under a CSS
+   family name; returns non-zero on success. hollow_set_font_family sets the
+   active comma-separated CSS family stack and weight used by measure and
+   captured onto subsequent text commands. */
+HOLLOW_EXPORT int   hollow_register_font(const char *family, const char *path);
+HOLLOW_EXPORT void  hollow_set_font_family(const char *families, int weight);
 
 /* Input / Cursor */
 HOLLOW_EXPORT int   hollow_has_click(void);

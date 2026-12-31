@@ -206,7 +206,16 @@ export type { ScrollViewProps, ScrollHandle, VirtualizedListProps } from "./comp
 export { Column, Row, Text } from "./components/layout";
 export type { LayoutProps } from "./components/layout";
 export { Image } from "./components/Image";
-export type { ImageProps } from "./components/Image";
+export type { ImageProps, ImageResizeMode } from "./components/Image";
+export {
+  getImageState, getImageInfo, invalidateImage, clearImageCache, subscribeImages,
+} from "./images";
+export type { ImageState, ImageStatus } from "./images";
+export type { ImageInfo } from "./image-info";
+export { rasterizeSvg, isSvgBytes, encodePng } from "./svg";
+export type { SvgRasterResult } from "./svg";
+export { registerFont, registerFonts, setDefaultFontFamily } from "./fonts";
+export type { FontRegistration } from "./fonts";
 export { Motion } from "./components/motion";
 export type { MotionProps, MotionPhase, MotionTransitionGroup } from "./components/motion";
 

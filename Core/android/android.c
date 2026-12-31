@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "../hollow.h"
 #include "../common/hollow_core.c"
@@ -571,12 +572,46 @@ static void draw_glyph(uint32_t *pixels, int stride, int pen_x, int top_y, int s
     }
 }
 
+/* Draws a text command with the shared font engine (registered families,
+   fallback stacks, color emoji). Returns 1 when the command was handled. */
+static int draw_text_font(uint32_t *pixels, int stride, const HollowCommand *c,
+                          int origin_x, int origin_y, const AndroidClip *clip) {
+    int font_px = spx(c->font_size);
+    if (font_px <= 0 || !hollow_font_available()) return 0;
+    int max_w = c->max_width > 0 ? spx(c->max_width) : 0;
+    int weight = c->font_weight > 0 ? c->font_weight : 400;
+    int w = 0, h = 0;
+    unsigned char *rgba = hollow_font_render(c->text, font_px, weight, c->color, max_w, c->font_family, &w, &h);
+    if (!rgba) return 0;
+    for (int y = 0; y < h; y++) {
+        int dy = origin_y + y;
+        if (dy < clip->y0 || dy >= clip->y1) continue;
+        uint32_t *row = pixels + (size_t)dy * (size_t)stride;
+        const unsigned char *src = rgba + (size_t)y * (size_t)w * 4;
+        for (int x = 0; x < w; x++) {
+            const unsigned char *px = src + (size_t)x * 4;
+            if (px[3] == 0) continue;
+            int dx = origin_x + x;
+            if (dx < clip->x0 || dx >= clip->x1) continue;
+            float cov = clip_coverage(clip, dx, dy);
+            if (cov <= 0.0f) continue;
+            float a = ((float)px[3] / 255.0f) * cov;
+            if (a >= 1.0f) row[dx] = pack_rgb(px[0], px[1], px[2]);
+            else if (a > 0.0f) row[dx] = blend_rgb(row[dx], px[0], px[1], px[2], a);
+        }
+    }
+    hollow_font_free(rgba);
+    return 1;
+}
+
 static void draw_text(uint32_t *pixels, int stride, int bw, int bh, const HollowCommand *c) {
     AndroidClip clip;
     if (!prepare_clip(c, bw, bh, &clip)) return;
     size_t length = c->text_utf8_len;
     if (length >= sizeof(c->text)) length = sizeof(c->text) - 1;
     if (length == 0 || c->font_size <= 0) return;
+
+    if (draw_text_font(pixels, stride, c, spx(c->x), spx(c->y), &clip)) return;
 
     int scale = glyph_scale(c->font_size);
     int advance = 6 * scale;
@@ -615,6 +650,145 @@ static void draw_text(uint32_t *pixels, int stride, int bw, int bh, const Hollow
         for (int d = 0; d < 3; d++) {
             draw_glyph(pixels, stride, pen_x, top_y, scale, '.', r, g, b, alpha, &clip);
             pen_x += advance;
+        }
+    }
+}
+
+/* ---------------------------------------------------------
+   Images (stb_image decode + small path/mtime LRU cache)
+   --------------------------------------------------------- */
+
+#define AND_IMAGE_CACHE 12
+
+typedef struct {
+    char path[1024];
+    unsigned char *rgba;
+    int w, h;
+    long long stamp;
+    unsigned long long used;
+    int valid;
+} AndImageEntry;
+
+static AndImageEntry g_images[AND_IMAGE_CACHE];
+static unsigned long long g_image_clock = 0;
+
+static long long and_file_stamp(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) return -1;
+    return (long long)st.st_mtime * 1000000000LL + (long long)st.st_size;
+}
+
+static const AndImageEntry *and_load_image(const char *path) {
+    if (!path || !*path) return NULL;
+    long long stamp = and_file_stamp(path);
+    if (stamp < 0) return NULL;
+    for (int i = 0; i < AND_IMAGE_CACHE; i++) {
+        AndImageEntry *e = &g_images[i];
+        if (e->valid && strcmp(e->path, path) == 0) {
+            if (e->stamp == stamp) { e->used = ++g_image_clock; return e; }
+            free(e->rgba);
+            memset(e, 0, sizeof(*e));
+            break;
+        }
+    }
+    int w = 0, h = 0, comp = 0;
+    unsigned char *rgba = stbi_load(path, &w, &h, &comp, 4);
+    if (!rgba || w <= 0 || h <= 0) {
+        if (rgba) stbi_image_free(rgba);
+        return NULL;
+    }
+    int slot = -1;
+    for (int i = 0; i < AND_IMAGE_CACHE; i++) {
+        if (!g_images[i].valid) { slot = i; break; }
+    }
+    if (slot < 0) {
+        slot = 0;
+        for (int i = 1; i < AND_IMAGE_CACHE; i++) {
+            if (g_images[i].used < g_images[slot].used) slot = i;
+        }
+        free(g_images[slot].rgba);
+    }
+    AndImageEntry *e = &g_images[slot];
+    memset(e, 0, sizeof(*e));
+    snprintf(e->path, sizeof(e->path), "%s", path);
+    e->rgba = rgba;
+    e->w = w;
+    e->h = h;
+    e->stamp = stamp;
+    e->used = ++g_image_clock;
+    e->valid = 1;
+    return e;
+}
+
+/* Bilinear sample of a decoded RGBA image with premultiplied-alpha filtering. */
+static void image_sample(const AndImageEntry *img, float u, float v,
+                         int *out_r, int *out_g, int *out_b, float *out_a) {
+    float max_u = (float)img->w - 0.001f, max_v = (float)img->h - 0.001f;
+    if (u < 0.0f) u = 0.0f; else if (u > max_u) u = max_u;
+    if (v < 0.0f) v = 0.0f; else if (v > max_v) v = max_v;
+    float fx = u - 0.5f, fy = v - 0.5f;
+    int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
+    float tx = fx - (float)x0, ty = fy - (float)y0;
+    int x1 = x0 + 1, y1 = y0 + 1;
+    if (x0 < 0) x0 = 0; else if (x0 > img->w - 1) x0 = img->w - 1;
+    if (x1 < 0) x1 = 0; else if (x1 > img->w - 1) x1 = img->w - 1;
+    if (y0 < 0) y0 = 0; else if (y0 > img->h - 1) y0 = img->h - 1;
+    if (y1 < 0) y1 = 0; else if (y1 > img->h - 1) y1 = img->h - 1;
+    const unsigned char *p00 = img->rgba + ((size_t)y0 * (size_t)img->w + (size_t)x0) * 4;
+    const unsigned char *p10 = img->rgba + ((size_t)y0 * (size_t)img->w + (size_t)x1) * 4;
+    const unsigned char *p01 = img->rgba + ((size_t)y1 * (size_t)img->w + (size_t)x0) * 4;
+    const unsigned char *p11 = img->rgba + ((size_t)y1 * (size_t)img->w + (size_t)x1) * 4;
+    float w00 = (1.0f - tx) * (1.0f - ty), w10 = tx * (1.0f - ty);
+    float w01 = (1.0f - tx) * ty, w11 = tx * ty;
+    float sum_a = p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11;
+    if (sum_a <= 0.5f) { *out_r = *out_g = *out_b = 0; *out_a = 0.0f; return; }
+    float pr = p00[0] * p00[3] * w00 + p10[0] * p10[3] * w10 + p01[0] * p01[3] * w01 + p11[0] * p11[3] * w11;
+    float pg = p00[1] * p00[3] * w00 + p10[1] * p10[3] * w10 + p01[1] * p01[3] * w01 + p11[1] * p11[3] * w11;
+    float pb = p00[2] * p00[3] * w00 + p10[2] * p10[3] * w10 + p01[2] * p01[3] * w01 + p11[2] * p11[3] * w11;
+    *out_r = (int)(pr / sum_a + 0.5f);
+    *out_g = (int)(pg / sum_a + 0.5f);
+    *out_b = (int)(pb / sum_a + 0.5f);
+    *out_a = sum_a / 255.0f;
+    if (*out_r > 255) *out_r = 255;
+    if (*out_g > 255) *out_g = 255;
+    if (*out_b > 255) *out_b = 255;
+}
+
+static void draw_image_file(uint32_t *pixels, int stride, int bw, int bh, const HollowCommand *c) {
+    if (!c->text[0] || c->src_w < 0 || c->width <= 0 || c->height <= 0) return;
+    const AndImageEntry *img = and_load_image(c->text);
+    if (!img) return;
+    AndroidClip clip;
+    if (!prepare_clip(c, bw, bh, &clip)) return;
+
+    float scale = density_scale();
+    float fx = (float)c->x * scale, fy = (float)c->y * scale;
+    float fw = (float)c->width * scale, fh = (float)c->height * scale;
+    if (fw <= 0.0f || fh <= 0.0f) return;
+    int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
+    int x1 = (int)ceilf(fx + fw), y1 = (int)ceilf(fy + fh);
+    if (x0 < clip.x0) x0 = clip.x0;
+    if (y0 < clip.y0) y0 = clip.y0;
+    if (x1 > clip.x1) x1 = clip.x1;
+    if (y1 > clip.y1) y1 = clip.y1;
+    if (x1 <= x0 || y1 <= y0) return;
+
+    float base = c->color ? (float)((unsigned int)c->color & 0xFFu) / 255.0f : 1.0f;
+    if (base <= 0.0f) return;
+    for (int y = y0; y < y1; y++) {
+        uint32_t *row = pixels + (size_t)y * (size_t)stride;
+        float v = (((float)y + 0.5f) - fy) / fh * (float)img->h;
+        for (int x = x0; x < x1; x++) {
+            float cov = clip_coverage(&clip, x, y);
+            if (cov <= 0.0f) continue;
+            float u = (((float)x + 0.5f) - fx) / fw * (float)img->w;
+            int r = 0, g = 0, b = 0;
+            float a = 0.0f;
+            image_sample(img, u, v, &r, &g, &b, &a);
+            a *= cov * base;
+            if (a <= 0.0f) continue;
+            if (a >= 1.0f) row[x] = pack_rgb(r, g, b);
+            else row[x] = blend_rgb(row[x], r, g, b, a);
         }
     }
 }
@@ -818,6 +992,38 @@ static void draw_text_transformed(uint32_t *pixels, int stride,
     if (length >= sizeof(c->text)) length = sizeof(c->text) - 1;
     if (length == 0 || c->font_size <= 0) return;
 
+    if (hollow_font_available()) {
+        int font_px = spx(c->font_size);
+        int max_w = c->max_width > 0 ? spx(c->max_width) : 0;
+        int weight = c->font_weight > 0 ? c->font_weight : 400;
+        int w = 0, h = 0;
+        unsigned char *rgba = hollow_font_render(c->text, font_px, weight, c->color, max_w, c->font_family, &w, &h);
+        if (rgba) {
+            int ox = spx(c->x), oy = spx(c->y);
+            for (int y = t->y0; y < t->y1; y++) {
+                uint32_t *row = pixels + (size_t)y * (size_t)stride;
+                float sy = (float)y + 0.5f;
+                for (int x = t->x0; x < t->x1; x++) {
+                    float sx = (float)x + 0.5f;
+                    float lx = transform_local_x(t, sx, sy) - (float)ox;
+                    float ly = transform_local_y(t, sx, sy) - (float)oy;
+                    if (lx < 0.0f || ly < 0.0f) continue;
+                    int px = (int)floorf(lx), py = (int)floorf(ly);
+                    if (px >= w || py >= h) continue;
+                    const unsigned char *p = rgba + ((size_t)py * (size_t)w + (size_t)px) * 4;
+                    if (p[3] == 0) continue;
+                    float cov = clip_coverage(&t->clip, x, y);
+                    if (cov <= 0.0f) continue;
+                    float a = ((float)p[3] / 255.0f) * cov;
+                    if (a >= 1.0f) row[x] = pack_rgb(p[0], p[1], p[2]);
+                    else row[x] = blend_rgb(row[x], p[0], p[1], p[2], a);
+                }
+            }
+            hollow_font_free(rgba);
+            return;
+        }
+    }
+
     int scale_px = glyph_scale(c->font_size);
     int advance = 6 * scale_px;
     int pen_x0 = spx(c->x), top_y = spx(c->y);
@@ -883,6 +1089,38 @@ static void draw_text_transformed(uint32_t *pixels, int stride,
     }
 }
 
+static void draw_image_transformed(uint32_t *pixels, int stride,
+                                   const HollowCommand *c, const AndroidTransform *t) {
+    if (!c->text[0] || c->src_w < 0 || c->width <= 0 || c->height <= 0) return;
+    const AndImageEntry *img = and_load_image(c->text);
+    if (!img) return;
+    float scale = density_scale();
+    float lx0 = (float)c->x * scale, ly0 = (float)c->y * scale;
+    float fw = (float)c->width * scale, fh = (float)c->height * scale;
+    if (fw <= 0.0f || fh <= 0.0f) return;
+    float base = c->color ? (float)((unsigned int)c->color & 0xFFu) / 255.0f : 1.0f;
+    if (base <= 0.0f) return;
+    for (int y = t->y0; y < t->y1; y++) {
+        uint32_t *row = pixels + (size_t)y * (size_t)stride;
+        float sy = (float)y + 0.5f;
+        for (int x = t->x0; x < t->x1; x++) {
+            float sx = (float)x + 0.5f;
+            float lx = transform_local_x(t, sx, sy) - lx0;
+            float ly = transform_local_y(t, sx, sy) - ly0;
+            if (lx < 0.0f || lx >= fw || ly < 0.0f || ly >= fh) continue;
+            float cov = clip_coverage(&t->clip, x, y);
+            if (cov <= 0.0f) continue;
+            int r = 0, g = 0, b = 0;
+            float a = 0.0f;
+            image_sample(img, lx / fw * (float)img->w, ly / fh * (float)img->h, &r, &g, &b, &a);
+            a *= cov * base;
+            if (a <= 0.0f) continue;
+            if (a >= 1.0f) row[x] = pack_rgb(r, g, b);
+            else row[x] = blend_rgb(row[x], r, g, b, a);
+        }
+    }
+}
+
 /* Draws one command with its affine transform; returns 0 to fall back to the
    untransformed (or unsupported) path. */
 static int draw_transformed(uint32_t *pixels, int stride, int bw, int bh,
@@ -890,11 +1128,23 @@ static int draw_transformed(uint32_t *pixels, int stride, int bw, int bh,
     AndroidTransform t;
     float lw = (float)c->width, lh = (float)c->height;
     if (c->type == HOLLOW_CMD_TEXT) {
-        lw = c->max_width > 0
-            ? (float)c->max_width
-            : (float)count_utf8_chars(c->text, c->text_utf8_len) * 6.0f *
-                  (float)glyph_scale(c->font_size) / density_scale();
-        lh = (float)glyph_scale(c->font_size) * 7.0f / density_scale() + 2.0f;
+        if (hollow_font_available()) {
+            int font_px = spx(c->font_size);
+            int weight = c->font_weight > 0 ? c->font_weight : 400;
+            int width_px = hollow_font_measure(c->text, font_px, weight, c->font_family);
+            int ascent = 0, descent = 0;
+            hollow_font_metrics(font_px, weight, c->font_family, &ascent, &descent);
+            float d = density_scale();
+            lw = (float)width_px / d;
+            lh = (float)(ascent + descent + 2) / d;
+            if (c->max_width > 0 && lw > (float)c->max_width) lw = (float)c->max_width;
+        } else {
+            lw = c->max_width > 0
+                ? (float)c->max_width
+                : (float)count_utf8_chars(c->text, c->text_utf8_len) * 6.0f *
+                      (float)glyph_scale(c->font_size) / density_scale();
+            lh = (float)glyph_scale(c->font_size) * 7.0f / density_scale() + 2.0f;
+        }
     }
     if (!prepare_transform(c, bw, bh, lw, lh, &t)) return 1;
     switch (c->type) {
@@ -909,6 +1159,9 @@ static int draw_transformed(uint32_t *pixels, int stride, int bw, int bh,
             return 1;
         case HOLLOW_CMD_TEXT:
             draw_text_transformed(pixels, stride, c, &t);
+            return 1;
+        case HOLLOW_CMD_IMAGE:
+            draw_image_transformed(pixels, stride, c, &t);
             return 1;
         default:
             return 0;
@@ -962,9 +1215,7 @@ static void android_render_commands(void) {
             case HOLLOW_CMD_ROUNDRECT: draw_round_rect(pixels, stride, bw, bh, c); break;
             case HOLLOW_CMD_SHADOW:    draw_shadow(pixels, stride, bw, bh, c); break;
             case HOLLOW_CMD_TEXT:      draw_text(pixels, stride, bw, bh, c); break;
-            case HOLLOW_CMD_IMAGE:
-                /* POC: image decoding is not implemented on Android yet. */
-                break;
+            case HOLLOW_CMD_IMAGE:     draw_image_file(pixels, stride, bw, bh, c); break;
             default:
                 break;
         }
@@ -1160,6 +1411,10 @@ HOLLOW_EXPORT void hollow_set_cursor(int type) {
 
 HOLLOW_EXPORT int hollow_measure_text(const char *text, int font_size) {
     if (!text || !*text || font_size <= 0) return 0;
+    if (hollow_font_available()) {
+        int physical = hollow_font_measure(text, spx(font_size), hollow_font_get_weight(), hollow_font_get_stack());
+        return (int)ceilf((float)physical / density_scale() - 0.0001f);
+    }
     int chars = count_utf8_chars(text, strlen(text));
     if (chars <= 0) return 0;
     float physical = (float)(chars * glyph_advance(font_size));

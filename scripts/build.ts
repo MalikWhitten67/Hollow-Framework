@@ -1080,11 +1080,22 @@ async function buildAndroid(project: Project): Promise<void> {
   const extraOutputs = result.outputs
     .map((output) => output.path)
     .filter((path) => resolve(path) !== resolve(outfile));
-  if (extraOutputs.length > 0) {
+  const chunkOutputs = extraOutputs.filter((path) => /\.js$/i.test(path));
+  if (chunkOutputs.length > 0) {
     fail([
-      "Hollow: expected a single IIFE file for QuickJS, but Bun also emitted:",
-      ...extraOutputs.map((path) => `  ${relToRoot(path)}`),
+      "Hollow: the Android bundle must be a single IIFE file, but Bun also emitted JavaScript chunks:",
+      ...chunkOutputs.map((path) => `  ${relToRoot(path)}`),
+      "  Avoid dynamic import() / code splitting in the Android entry.",
     ]);
+  }
+  // Bundled file assets (import logo from "./logo.png" with { type: "file" })
+  // land next to hollow-app.js as hollow-app-asset-<hash>.<ext> and are
+  // packaged into the APK's assets/ directory; MainActivity extracts them to
+  // the app's files directory for the QuickJS image host and native decoder.
+  const assetOutputs = extraOutputs.filter((path) => !/\.js$/i.test(path));
+  if (assetOutputs.length > 0) {
+    console.log(`  assets:  ${assetOutputs.length} bundled file asset(s) packaged in assets/`);
+    for (const path of assetOutputs) console.log(`    ${relToRoot(path)}`);
   }
 
   const bundleText = readFileSync(outfile, "utf8");

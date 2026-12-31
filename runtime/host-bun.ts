@@ -9,7 +9,7 @@
  *                            the exe's /$bunfs/ filesystem into the cache
  *   - data:image/...;base64  decoded into the cache
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setHollowHost, type HollowStorageBackend } from "./host";
@@ -26,11 +26,15 @@ import {
   imageFileExtension,
   imageSourceKind,
 } from "./image-source";
+import { inspectImageInfo, type ImageInfo } from "./image-info";
+import { isSvgBytes, rasterizeSvg } from "./svg";
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const ready = new Map<string, string>();
 const pending = new Map<string, Promise<void>>();
-const failed = new Set<string>();
+const failed = new Map<string, string>();
+const generations = new Map<string, number>();
+const infoCache = new Map<string, ImageInfo | null>();
 let cacheDirectory: string | undefined;
 let tempCounter = 0;
 
@@ -75,19 +79,85 @@ function contentTypeExtension(type: string, src: string): string {
   return imageFileExtension(src);
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Validates image bytes and rasterizes SVG sources to a cached PNG so every
+ * native backend can draw them. Returns the bytes and their real extension.
+ */
+function prepareImageBytes(bytes: Uint8Array, extensionHint: string): { bytes: Uint8Array; extension: string } {
+  if (!bytes.length) throw new Error("Image is empty");
+  if (bytes.length > MAX_IMAGE_BYTES) throw new Error("Image exceeds 20 MB");
+  if (isSvgBytes(bytes)) {
+    const result = rasterizeSvg(new TextDecoder().decode(bytes));
+    return { bytes: result.png, extension: "png" };
+  }
+  const info = inspectImageInfo(bytes);
+  if (!info) throw new Error("Unsupported or corrupt image data");
+  void extensionHint;
+  const extension = info.format === "jpeg" ? "jpg" : info.format;
+  return { bytes, extension };
+}
+
+function storePrepared(src: string, cacheKey: string, prepared: { bytes: Uint8Array; extension: string }): string {
+  return writeCacheFile(imageCacheName(cacheKey, prepared.bytes.length, prepared.extension), prepared.bytes);
+}
+
+function rememberFailed(src: string, message: string): undefined {
+  const previous = failed.get(src);
+  failed.set(src, message);
+  if (previous !== message) console.warn("[Hollow] Unable to load image:", src, message);
+  return undefined;
+}
+
 function materialize(src: string, kind: "bundled" | "data"): string {
   if (kind === "data") {
     const bytes = dataUrlToBytes(src);
-    if (!bytes || !bytes.length) throw new Error("Invalid data URL image");
-    if (bytes.length > MAX_IMAGE_BYTES) throw new Error("Image exceeds 20 MB");
-    return writeCacheFile(imageCacheName(src, bytes.length, dataUrlExtension(src)), bytes);
+    if (!bytes) throw new Error("Invalid data URL image");
+    const prepared = prepareImageBytes(bytes, dataUrlExtension(src));
+    return storePrepared(src, src, prepared);
   }
   const bytes = new Uint8Array(readFileSync(src));
   if (!bytes.length) throw new Error("Bundled image is empty");
-  if (bytes.length > MAX_IMAGE_BYTES) throw new Error("Image exceeds 20 MB");
+  const prepared = prepareImageBytes(bytes, imageFileExtension(src));
   // Include a content hash so rebuilding the app with different bytes never reuses a stale copy.
   const key = `${src}#${bytesHash(bytes)}`;
-  return writeCacheFile(imageCacheName(key, bytes.length, imageFileExtension(src)), bytes);
+  return storePrepared(src, key, prepared);
+}
+
+/** Resolves and validates a local/relative source, rasterizing SVG files to the cache. */
+function resolveLocal(src: string, path: string): string | undefined {
+  if (!existsSync(path)) return undefined;
+  try {
+    const bytes = new Uint8Array(readFileSync(path));
+    if (!bytes.length) return rememberFailed(src, "Image file is empty: " + path);
+    if (isSvgBytes(bytes)) {
+      const result = rasterizeSvg(new TextDecoder().decode(bytes));
+      const cached = writeCacheFile(imageCacheName(`${path}#${bytesHash(bytes)}#svg`, result.png.length, "png"), result.png);
+      infoCache.set(cached, { width: result.width, height: result.height, format: "png" });
+      return cached;
+    }
+    const info = inspectImageInfo(bytes);
+    if (!info) return rememberFailed(src, "Unsupported or corrupt image: " + path);
+    infoCache.set(path, info);
+    return path;
+  } catch (error) {
+    return rememberFailed(src, "Unable to read image: " + errorMessage(error));
+  }
+}
+
+export function getImageInfo(path: string): ImageInfo | null {
+  if (infoCache.has(path)) return infoCache.get(path) ?? null;
+  try {
+    if (!existsSync(path)) return null;
+    const info = inspectImageInfo(new Uint8Array(readFileSync(path)));
+    infoCache.set(path, info);
+    return info;
+  } catch {
+    return null;
+  }
 }
 
 export function getCachedImagePath(src: string): string | undefined {
@@ -100,13 +170,9 @@ export function getCachedImagePath(src: string): string | undefined {
   const kind = imageSourceKind(src);
   try {
     if (kind === "local") {
-      const path = fileUrlToPath(src);
-      if (existsSync(path)) {
-        ready.set(src, path);
-        return path;
-      }
-      // Missing file: leave it uncached so it appears if the file is created later.
-      return undefined;
+      const path = resolveLocal(src, fileUrlToPath(src));
+      if (path) ready.set(src, path);
+      return path;
     }
     if (kind === "bundled" || kind === "data") {
       const path = materialize(src, kind);
@@ -115,48 +181,88 @@ export function getCachedImagePath(src: string): string | undefined {
     }
     if (kind === "unknown" && src) {
       // Relative paths are resolved against the working directory.
-      const path = resolve(src);
-      if (existsSync(path)) {
-        ready.set(src, path);
-        return path;
-      }
+      const path = resolveLocal(src, resolve(src));
+      if (path) ready.set(src, path);
+      return path;
     }
   } catch (error) {
-    failed.add(src);
-    console.warn("[Hollow] Unable to load image:", src, error);
+    return rememberFailed(src, errorMessage(error));
   }
   return undefined;
 }
 
-export function preloadImage(src: string, onReady: () => void): void {
+export function preloadImage(src: string, onReady: () => void, onError?: (message: string) => void): void {
   // The player's status subscription already repaints native video frames.
   if (parseMediaFrameId(src) !== null) return;
-  if (ready.has(src) || failed.has(src) || pending.has(src)) return;
+  if (ready.has(src)) { onReady(); return; }
+  const failure = failed.get(src);
+  if (failure !== undefined) { onError?.(failure); return; }
+  if (pending.has(src)) return;
   const kind = imageSourceKind(src);
   if (kind !== "remote") {
     // Local, bundled, data URL and relative sources resolve synchronously.
-    if (getCachedImagePath(src)) onReady();
+    const path = getCachedImagePath(src);
+    if (path) onReady();
+    else {
+      const message = failed.get(src) ?? (kind === "local" ? "Image file not found: " + fileUrlToPath(src) : "Unable to resolve image: " + src);
+      onError?.(message);
+    }
     return;
   }
+  const generation = generations.get(src) ?? 0;
   const job = (async () => {
     try {
       const response = await fetch(src, { signal: AbortSignal.timeout(20000) });
       if (!response.ok) throw new Error(`Image request failed: ${response.status}`);
-      const type = response.headers.get("content-type") ?? "";
+      const type = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
       if (!type.startsWith("image/")) throw new Error("Remote resource is not an image");
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error("Image is empty or exceeds 20 MB");
-      const path = writeCacheFile(imageCacheName(src, bytes.length, contentTypeExtension(type, src)), bytes);
+      const raw = new Uint8Array(await response.arrayBuffer());
+      const prepared = prepareImageBytes(raw, contentTypeExtension(type, src));
+      if ((generations.get(src) ?? 0) !== generation) return;
+      const path = writeCacheFile(imageCacheName(`${src}#${bytesHash(prepared.bytes)}`, prepared.bytes.length, prepared.extension), prepared.bytes);
       ready.set(src, path);
       onReady();
     } catch (error) {
-      failed.add(src);
-      console.warn("[Hollow] Unable to load image:", src, error);
+      if ((generations.get(src) ?? 0) !== generation) return;
+      const message = errorMessage(error);
+      rememberFailed(src, message);
+      onError?.(message);
     } finally {
-      pending.delete(src);
+      if (pending.get(src) === job) pending.delete(src);
     }
   })();
   pending.set(src, job);
+}
+
+function removeCachedFile(path: string): void {
+  try {
+    if (!cacheDirectory || resolve(path).startsWith(resolve(cacheDirectory)) === false) return;
+    if (existsSync(path)) unlinkSync(path);
+  } catch { /* best-effort cache cleanup */ }
+}
+
+/** Drops one source from the in-memory and on-disk image cache. */
+export function invalidateImage(src: string): void {
+  generations.set(src, (generations.get(src) ?? 0) + 1);
+  const path = ready.get(src);
+  if (path) { removeCachedFile(path); infoCache.delete(path); }
+  ready.delete(src);
+  failed.delete(src);
+  pending.delete(src);
+}
+
+/** Drops every cached image and removes the host-managed cache files. */
+export function clearImageCache(): void {
+  const keys = new Set([...ready.keys(), ...failed.keys(), ...pending.keys()]);
+  for (const key of keys) invalidateImage(key);
+  try {
+    if (cacheDirectory && existsSync(cacheDirectory)) {
+      for (const name of readdirSync(cacheDirectory)) {
+        try { unlinkSync(join(cacheDirectory, name)); } catch { /* ignore entries in use */ }
+      }
+    }
+  } catch { /* best-effort */ }
+  infoCache.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -330,6 +436,9 @@ setHollowHost({
   now: () => Date.now(),
   preloadImage,
   getCachedImagePath,
+  getImageInfo,
+  invalidateImage,
+  clearImageCache,
   // Windows decodes with Media Foundation and Linux with GStreamer through
   // the native library; other Bun hosts fall back to the FFmpeg CLI tools.
   createMediaPlayer:

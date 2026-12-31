@@ -266,6 +266,42 @@ static void draw_text_cairo(cairo_t *c, const HollowCommand *cmd) {
     int font_px = spx(cmd->font_size);
     if (font_px <= 0 || cmd->text[0] == '\0') return;
 
+    /* Shared font engine (registered families, fallback stacks, color emoji).
+       Falls back to Cairo's toy font API when no fonts could be loaded. */
+    if (hollow_font_available()) {
+        int max_w = cmd->max_width > 0 ? spx(cmd->max_width) : 0;
+        int w = 0, h = 0;
+        int weight = cmd->font_weight > 0 ? cmd->font_weight : 400;
+        unsigned char *rgba = hollow_font_render(cmd->text, font_px, weight, cmd->color, max_w, cmd->font_family, &w, &h);
+        if (rgba) {
+            if (w > 0 && h > 0) {
+                cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+                if (cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
+                    unsigned char *dst = cairo_image_surface_get_data(surface);
+                    int stride = cairo_image_surface_get_stride(surface);
+                    for (int y = 0; y < h; y++) {
+                        unsigned char *row = dst + (size_t)y * (size_t)stride;
+                        const unsigned char *src = rgba + (size_t)y * (size_t)w * 4;
+                        for (int x = 0; x < w; x++) {
+                            unsigned int a = src[x * 4 + 3];
+                            /* Cairo ARGB32 is premultiplied, stored B,G,R,A. */
+                            row[x * 4 + 0] = (unsigned char)((src[x * 4 + 2] * a + 127) / 255);
+                            row[x * 4 + 1] = (unsigned char)((src[x * 4 + 1] * a + 127) / 255);
+                            row[x * 4 + 2] = (unsigned char)((src[x * 4 + 0] * a + 127) / 255);
+                            row[x * 4 + 3] = (unsigned char)a;
+                        }
+                    }
+                    cairo_surface_mark_dirty(surface);
+                    cairo_set_source_surface(c, surface, spx(cmd->x), spx(cmd->y));
+                    cairo_paint(c);
+                }
+                cairo_surface_destroy(surface);
+            }
+            hollow_font_free(rgba);
+            return;
+        }
+    }
+
     cairo_select_font_face(
         c,
         "sans",
@@ -1102,6 +1138,13 @@ HOLLOW_EXPORT void hollow_get_client_size(int *w, int *h) {
 
 HOLLOW_EXPORT int hollow_measure_text(const char *text, int font_size) {
     if (!text) return 0;
+
+    if (hollow_font_available()) {
+        float scale = hollow_platform_get_dpi_scale();
+        if (scale <= 0.01f) scale = 1.0f;
+        int width_px = hollow_font_measure(text, spx(font_size), hollow_font_get_weight(), hollow_font_get_stack());
+        return (int)((float)width_px / scale + 0.5f);
+    }
 
     cairo_surface_t *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
     if (cairo_surface_status(tmp) != CAIRO_STATUS_SUCCESS) {

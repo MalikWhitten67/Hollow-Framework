@@ -39,6 +39,10 @@ export interface LayoutStyle {
   backgroundGradient?: { from: string; to: string; direction?: "vertical" | "horizontal" };
   color?: string;
   fontSize?: number;
+  /** CSS font-family stack (inherited). */
+  fontFamily?: string;
+  /** CSS font-weight (100..900, inherited); keywords normalize to numbers. */
+  fontWeight?: number | string;
   flexDirection?: "row" | "column" | "row-reverse" | "column-reverse";
   display?: string;
   visibility?: "visible" | "hidden";
@@ -70,6 +74,8 @@ export interface LayoutStyle {
   borderRadius?: number;
   borderWidth?: number;
   borderColor?: string;
+  /** CSS object-fit for replaced content (img). */
+  objectFit?: string;
   position?: "static" | "relative" | "absolute" | "fixed";
   zIndex?: number;
   top?: number;
@@ -92,6 +98,8 @@ export interface LayoutNode {
   backgroundGradient?: { from: string; to: string; direction?: "vertical" | "horizontal" };
   color?: string;
   fontSize?: number;
+  fontFamily?: string;
+  fontWeight?: number;
   text?: string;
   selectionStart?: number;
   selectionEnd?: number;
@@ -113,6 +121,8 @@ export interface LayoutNode {
   borderWidth?: number;
   borderColor?: string;
   imageSrc?: string;
+  /** Normalized image fit mode ("stretch" | "contain" | "cover" | "none" | "center" | "scale-down"). */
+  imageFit?: string;
   /** Render path (props.__hollowPath) used by host element ref handles. */
   path?: string;
   /** CSS position (absolute/fixed nodes with zIndex > 0 are painted as overlays). */
@@ -148,11 +158,23 @@ export interface LayoutNode {
 const DEFAULT_FONT_SIZE = 16;
 const TEXT_LINE_HEIGHT = 1.4;
 
+/** Maps CSS object-fit / resizeMode values to a canonical fit mode (default "stretch"). */
+export function normalizeImageFit(value: unknown): string {
+  switch (typeof value === "string" ? value.trim().toLowerCase() : "") {
+    case "contain": return "contain";
+    case "cover": return "cover";
+    case "none": return "none";
+    case "center": return "center";
+    case "scale-down": return "scale-down";
+    default: return "stretch";
+  }
+}
+
 // Layout calls style lookups and intrinsic-width measurements many times per
 // node (row sizing, flex distribution, alignment). Cache both for the duration
 // of one calculateLayout pass; the caches are reset for each new tree.
 let styleCache = new WeakMap<RenderNode, LayoutStyle>();
-let intrinsicWidthCache = new WeakMap<RenderNode, Map<number, number>>();
+let intrinsicWidthCache = new WeakMap<RenderNode, Map<string, number>>();
 let paddingCache = new WeakMap<LayoutStyle, { top: number; right: number; bottom: number; left: number }>();
 let marginCache = new WeakMap<LayoutStyle, { top: number; right: number; bottom: number; left: number }>();
 let boxExtraCache = new WeakMap<LayoutStyle, { x: number; y: number }>();
@@ -307,12 +329,35 @@ function getOuterMinWidth(style: LayoutStyle) {
   return style.minWidth + getBoxSizingExtra(style).x;
 }
 
-function getIntrinsicWidth(node: RenderNode, inheritedFontSize = 16): number {
+/** Normalizes CSS font-weight keywords/numbers to 100..900; undefined when invalid. */
+export function normalizeFontWeight(value: unknown): number | undefined {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? Math.max(100, Math.min(900, Math.round(value))) : undefined;
+  }
+  if (typeof value !== "string") return undefined;
+  const text = value.trim().toLowerCase();
+  if (!text) return undefined;
+  if (text === "normal") return 400;
+  if (text === "bold" || text === "bolder") return 700;
+  if (text === "lighter") return 300;
+  const numeric = Number(text);
+  return Number.isFinite(numeric) ? Math.max(100, Math.min(900, Math.round(numeric))) : undefined;
+}
+
+function getIntrinsicWidth(
+  node: RenderNode,
+  inheritedFontSize = 16,
+  inheritedFontFamily?: string,
+  inheritedFontWeight?: number
+): number {
+  const cacheKey = `${inheritedFontSize}|${inheritedFontFamily ?? ""}|${inheritedFontWeight ?? ""}`;
   const cachedForNode = intrinsicWidthCache.get(node);
-  const cached = cachedForNode?.get(inheritedFontSize);
+  const cached = cachedForNode?.get(cacheKey);
   if (cached !== undefined) return cached;
 
   const style = getStyle(node), fontSize = style.fontSize ?? inheritedFontSize, pad = getPadding(style);
+  const fontFamily = (typeof style.fontFamily === "string" && style.fontFamily) ? style.fontFamily : inheritedFontFamily;
+  const fontWeight = normalizeFontWeight(style.fontWeight) ?? inheritedFontWeight;
   const border = Math.max(0, style.borderWidth ?? 0);
   let result: number;
   if (typeof style.width === "number") {
@@ -325,7 +370,7 @@ function getIntrinsicWidth(node: RenderNode, inheritedFontSize = 16): number {
     // Full unwrapped text width: wrapping is computed from the final box
     // width, so intrinsic sizing must not shrink a label to a guessed line.
     const ownText = getOwnText(node);
-    const textWidth = ownText ? measureText(ownText, fontSize) : 0;
+    const textWidth = ownText ? measureText(ownText, fontSize, fontFamily, fontWeight) : 0;
     // Absolutely/fixed positioned children are out of flow and must not
     // widen their parent's intrinsic width (e.g. an open popup in a row).
     // getElementChildren already skips display:none and flattens display:contents.
@@ -337,9 +382,9 @@ function getIntrinsicWidth(node: RenderNode, inheritedFontSize = 16): number {
     let childWidth = 0;
     if (flexDir === "row" || flexDir === "row-reverse") {
       const gap = style.columnGap ?? style.gap ?? 0;
-      childWidth = children.reduce((sum, child) => sum + getIntrinsicWidth(child, fontSize), 0) + gap * Math.max(0, children.length - 1);
+      childWidth = children.reduce((sum, child) => sum + getIntrinsicWidth(child, fontSize, fontFamily, fontWeight), 0) + gap * Math.max(0, children.length - 1);
     } else {
-      childWidth = children.reduce((max, child) => Math.max(max, getIntrinsicWidth(child, fontSize)), 0);
+      childWidth = children.reduce((max, child) => Math.max(max, getIntrinsicWidth(child, fontSize, fontFamily, fontWeight)), 0);
     }
     const outer = Math.max(textWidth, childWidth) + pad.left + pad.right + border * 2;
     result = Math.min(getOuterMaxWidth(style), Math.max(getOuterMinWidth(style), outer));
@@ -350,7 +395,7 @@ function getIntrinsicWidth(node: RenderNode, inheritedFontSize = 16): number {
     map = new Map();
     intrinsicWidthCache.set(node, map);
   }
-  map.set(inheritedFontSize, result);
+  map.set(cacheKey, result);
   return result;
 }
 
@@ -482,14 +527,20 @@ export type TextWhiteSpace = "normal" | "nowrap" | "pre" | "pre-wrap" | "pre-lin
  * maxWidth stay intact and overflow their line rather than breaking mid-word
  * (text-overflow: ellipsis or the box clip handles the overflow).
  */
-function wrapWords(text: string, maxWidth: number, fontSize: number): string[] {
+function wrapWords(
+  text: string,
+  maxWidth: number,
+  fontSize: number,
+  fontFamily?: string,
+  fontWeight?: number
+): string[] {
   const words = text.split(" ").filter(word => word.length > 0);
   const lines: string[] = [];
   let line = "";
   for (const word of words) {
     if (line) {
       const candidate = line + " " + word;
-      if (maxWidth <= 0 || measureText(candidate, fontSize) <= maxWidth) {
+      if (maxWidth <= 0 || measureText(candidate, fontSize, fontFamily, fontWeight) <= maxWidth) {
         line = candidate;
         continue;
       }
@@ -503,7 +554,13 @@ function wrapWords(text: string, maxWidth: number, fontSize: number): string[] {
 }
 
 /** pre-wrap: preserve spaces and wrap at spaces; long words overflow. */
-function wrapPreWrap(paragraph: string, maxWidth: number, fontSize: number): string[] {
+function wrapPreWrap(
+  paragraph: string,
+  maxWidth: number,
+  fontSize: number,
+  fontFamily?: string,
+  fontWeight?: number
+): string[] {
   const lines: string[] = [];
   let line = "";
   const flush = () => {
@@ -516,7 +573,7 @@ function wrapPreWrap(paragraph: string, maxWidth: number, fontSize: number): str
       line += token;
       continue;
     }
-    if (line && maxWidth > 0 && measureText(line + token, fontSize) > maxWidth) {
+    if (line && maxWidth > 0 && measureText(line + token, fontSize, fontFamily, fontWeight) > maxWidth) {
       if (line.trim().length > 0) flush();
       else line = "";
     }
@@ -538,7 +595,9 @@ export function wrapText(
   text: string,
   maxWidth: number,
   fontSize: number,
-  whiteSpace: TextWhiteSpace = "normal"
+  whiteSpace: TextWhiteSpace = "normal",
+  fontFamily?: string,
+  fontWeight?: number
 ): string {
   if (!text) return text;
   if (whiteSpace === "pre") return text;
@@ -546,24 +605,24 @@ export function wrapText(
   if (whiteSpace === "normal") {
     const collapsed = text.replace(/\s+/g, " ").trim();
     if (!collapsed) return "";
-    if (maxWidth <= 0 || measureText(collapsed, fontSize) <= maxWidth) return collapsed;
-    return wrapWords(collapsed, maxWidth, fontSize).join("\n");
+    if (maxWidth <= 0 || measureText(collapsed, fontSize, fontFamily, fontWeight) <= maxWidth) return collapsed;
+    return wrapWords(collapsed, maxWidth, fontSize, fontFamily, fontWeight).join("\n");
   }
   if (whiteSpace === "pre-line") {
     const paragraphs = text.split("\n");
     return paragraphs.map(paragraph => {
       const collapsed = paragraph.replace(/[ \t]+/g, " ").trim();
       if (!collapsed) return "";
-      if (maxWidth <= 0 || measureText(collapsed, fontSize) <= maxWidth) return collapsed;
-      return wrapWords(collapsed, maxWidth, fontSize).join("\n");
+      if (maxWidth <= 0 || measureText(collapsed, fontSize, fontFamily, fontWeight) <= maxWidth) return collapsed;
+      return wrapWords(collapsed, maxWidth, fontSize, fontFamily, fontWeight).join("\n");
     }).join("\n");
   }
   // pre-wrap
   const paragraphs = text.split("\n");
   return paragraphs.map(paragraph => {
     if (!paragraph) return "";
-    if (maxWidth <= 0 || measureText(paragraph, fontSize) <= maxWidth) return paragraph.replace(/[ \t]+$/, "");
-    return wrapPreWrap(paragraph, maxWidth, fontSize).join("\n");
+    if (maxWidth <= 0 || measureText(paragraph, fontSize, fontFamily, fontWeight) <= maxWidth) return paragraph.replace(/[ \t]+$/, "");
+    return wrapPreWrap(paragraph, maxWidth, fontSize, fontFamily, fontWeight).join("\n");
   }).join("\n");
 }
 type InheritedTextAlign = "left" | "center" | "right" | "start" | "end";
@@ -600,7 +659,9 @@ function calculateNode(
   inheritedCursor: CursorType | undefined,
   inheritedDirection: "ltr" | "rtl" = "ltr",
   inheritedWhiteSpace: TextWhiteSpace | undefined = undefined,
-  inheritedTextAlign: InheritedTextAlign | undefined = undefined
+  inheritedTextAlign: InheritedTextAlign | undefined = undefined,
+  inheritedFontFamily?: string,
+  inheritedFontWeight?: number
 ): LayoutNode {
   const style = getStyle(node);
   const pad = getPadding(style);
@@ -609,6 +670,10 @@ function calculateNode(
   const fontSize = style.fontSize ?? inheritedFontSize;
   const color = style.color ?? inheritedColor;
   const cursor = style.cursor ?? inheritedCursor;
+  const fontFamily = typeof style.fontFamily === "string" && style.fontFamily
+    ? style.fontFamily
+    : inheritedFontFamily;
+  const fontWeight = normalizeFontWeight(style.fontWeight) ?? inheritedFontWeight;
   // direction / white-space / text-align inherit from the parent. "start" and
   // "end" resolve to a physical side against this node's effective direction;
   // children inherit the unresolved keyword so each resolves against its own.
@@ -660,7 +725,7 @@ function calculateNode(
     boxWidth = availableWidth;
   } else if (style.flex === "none") {
     if (isText) {
-      boxWidth = measureText(text!, fontSize) + pad.left + pad.right;
+      boxWidth = measureText(text!, fontSize, fontFamily, fontWeight) + pad.left + pad.right;
     } else if (direction === "row") {
       let total = pad.left + pad.right + gap * Math.max(0, elementChildren.length - 1);
       for (const child of elementChildren) {
@@ -674,12 +739,15 @@ function calculateNode(
               ? getTextContent(child)
               : "";
           const cpad = getPadding(cStyle);
-          total += measureText(childText, cStyle.fontSize ?? fontSize) + cpad.left + cpad.right + cMar.left + cMar.right;
+          total += measureText(childText, cStyle.fontSize ?? fontSize,
+            (typeof cStyle.fontFamily === "string" && cStyle.fontFamily) ? cStyle.fontFamily : fontFamily,
+            normalizeFontWeight(cStyle.fontWeight) ?? fontWeight
+          ) + cpad.left + cpad.right + cMar.left + cMar.right;
         } else {
           // Text/component children inside a content-sized row contribute their
           // measured intrinsic width instead of a fixed guess, so the box width
           // matches the width the parent row used to place it.
-          total += getIntrinsicWidth(child, fontSize) + cMar.left + cMar.right;
+          total += getIntrinsicWidth(child, fontSize, fontFamily, fontWeight) + cMar.left + cMar.right;
         }
       }
       boxWidth = total;
@@ -723,7 +791,8 @@ function calculateNode(
       natural.push(calculateNode(
         child, contentX + m.left, contentY + m.top,
         contentWidth - m.left - m.right, fontSize, color, cursor,
-        textDirection, whiteSpace, rawTextAlign
+        textDirection, whiteSpace, rawTextAlign,
+        fontFamily, fontWeight
       ));
     }
 
@@ -795,7 +864,8 @@ function calculateNode(
           layoutChild = calculateNode(
             sizedChild, contentX + m.left, childY,
             Math.max(0, contentWidth - m.left - m.right), fontSize, color, cursor,
-            textDirection, whiteSpace, rawTextAlign
+            textDirection, whiteSpace, rawTextAlign,
+            fontFamily, fontWeight
           );
         }
       } else {
@@ -874,7 +944,7 @@ function calculateNode(
     const fixedWidths = elementChildren.map((child, i) => {
       const cStyle = getStyle(child);
       const cPad = getPadding(cStyle);
-      const intrinsicWidth = getIntrinsicWidth(child,fontSize);
+      const intrinsicWidth = getIntrinsicWidth(child, fontSize, fontFamily, fontWeight);
       const basis = getFlexBasis(cStyle,intrinsicWidth,"row",intrinsicWidth);
       if (basis !== undefined) return Math.min(getOuterMaxWidth(cStyle),Math.max(getOuterMinWidth(cStyle),basis));
       if (typeof cStyle.width === "number") {
@@ -891,8 +961,10 @@ function calculateNode(
         // Include the border so bordered text boxes (e.g. outline buttons) get
         // their full width and the label does not wrap by a couple of pixels.
         const cBorder = Math.max(0, cStyle.borderWidth ?? 0);
-        return measureText(childText, cStyle.fontSize ?? fontSize)
-          + cPad.left + cPad.right + cBorder * 2;
+        return measureText(childText, cStyle.fontSize ?? fontSize,
+          (typeof cStyle.fontFamily === "string" && cStyle.fontFamily) ? cStyle.fontFamily : fontFamily,
+          normalizeFontWeight(cStyle.fontWeight) ?? fontWeight
+        ) + cPad.left + cPad.right + cBorder * 2;
       }
       // Rows and other container children fall back to their intrinsic width
       // (a fixed 100px used to squeeze nested rows such as Dialog footers).
@@ -1014,7 +1086,8 @@ function calculateNode(
         fontSize,
         color,
         cursor,
-        textDirection, whiteSpace, rawTextAlign
+        textDirection, whiteSpace, rawTextAlign,
+        fontFamily, fontWeight
       );
 
       laidOut.push(layoutChild);
@@ -1061,7 +1134,8 @@ function calculateNode(
           fontSize,
           color,
           cursor,
-          textDirection, whiteSpace, rawTextAlign
+          textDirection, whiteSpace, rawTextAlign,
+          fontFamily, fontWeight
         );
         laidOut[i] = stretched;
       }
@@ -1072,7 +1146,7 @@ function calculateNode(
     children.push(...laidOut);
   }
 
-  const displayText = isText ? wrapText(text!, Math.max(1, contentWidth), fontSize, whiteSpace) : text;
+  const displayText = isText ? wrapText(text!, Math.max(1, contentWidth), fontSize, whiteSpace, fontFamily, fontWeight) : text;
   const textHeight = isText ? displayText!.split("\n").length * fontSize * TEXT_LINE_HEIGHT : 0;
 
   let boxHeight =
@@ -1119,7 +1193,8 @@ function calculateNode(
       originX + (left ?? (right !== undefined ? containingW - right - (width ?? childStyle.width ?? 0) : 0)),
       originY + (top ?? (bottom !== undefined ? containingH - bottom - (height ?? childStyle.height ?? 0) : 0)),
       width ?? containingW, fontSize, color, cursor,
-      textDirection, whiteSpace, rawTextAlign
+      textDirection, whiteSpace, rawTextAlign,
+      fontFamily, fontWeight
     );
     if (isOverlayNode(positioned)) positioned.overlayAnchorTop = top;
     children.push(positioned);
@@ -1135,6 +1210,8 @@ function calculateNode(
     backgroundGradient: style.backgroundGradient,
     color,
     fontSize,
+    fontFamily,
+    fontWeight,
     text: isText ? displayText : undefined,
     selectionStart: typeof node.props.selectionStart === "number" ? node.props.selectionStart : undefined,
     selectionEnd: typeof node.props.selectionEnd === "number" ? node.props.selectionEnd : undefined,
@@ -1157,6 +1234,7 @@ function calculateNode(
     borderWidth: style.borderWidth,
     borderColor: style.borderColor,
     imageSrc: node.type === "img" && typeof node.props.src === "string" ? node.props.src : undefined,
+    imageFit: node.type === "img" ? normalizeImageFit(style.objectFit ?? node.props.objectFit ?? node.props.resizeMode) : undefined,
     path: typeof node.props.__hollowPath === "string" ? node.props.__hollowPath : undefined,
     position: style.position,
     zIndex: typeof style.zIndex === "number" ? style.zIndex : undefined,

@@ -74,7 +74,8 @@ static char *jstring_to_utf8(JNIEnv *env, jstring value) {
 
 JNIEXPORT jboolean JNICALL
 Java_com_vaderjs_hollow_HollowNative_nativeStart(
-    JNIEnv *env, jclass clazz, jstring source, jstring platform, jlong now_ms)
+    JNIEnv *env, jclass clazz, jstring source, jstring platform, jlong now_ms,
+    jstring asset_dir, jstring cache_dir)
 {
     (void)clazz;
     if (g_runtime) {
@@ -83,9 +84,13 @@ Java_com_vaderjs_hollow_HollowNative_nativeStart(
     }
     char *js = jstring_to_utf8(env, source);
     char *plat = jstring_to_utf8(env, platform);
+    char *assets = jstring_to_utf8(env, asset_dir);
+    char *cache = jstring_to_utf8(env, cache_dir);
     if (!js) {
         __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "bundle source is null");
         free(plat);
+        free(assets);
+        free(cache);
         return JNI_FALSE;
     }
 
@@ -94,8 +99,17 @@ Java_com_vaderjs_hollow_HollowNative_nativeStart(
     if (!rt) {
         __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "failed to create QuickJS runtime");
         free(js);
+        free(assets);
+        free(cache);
         return JNI_FALSE;
     }
+    /* Android app directories: extracted APK assets and the image cache. */
+    hollow_quickjs_set_directories(rt, assets, cache);
+    if (assets && *assets) {
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "assets: %s", assets);
+    }
+    free(assets);
+    free(cache);
 
     /* Seed the shared clock before the bundle can arm timers. */
     hollow_quickjs_pump(rt, (long long)now_ms);

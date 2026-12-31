@@ -33,18 +33,60 @@ export function fileUrlToPath(src: string): string {
   }
 }
 
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_LOOKUP = (() => {
+  const table = new Int16Array(128).fill(-1);
+  for (let i = 0; i < BASE64_ALPHABET.length; i++) table[BASE64_ALPHABET.charCodeAt(i)] = i;
+  return table;
+})();
+
+/** Pure base64 decoder (QuickJS-safe, no atob): returns null on invalid input. */
+export function decodeBase64(text: string): Uint8Array | null {
+  const clean = text.replace(/\s+/g, "");
+  if (!clean) return new Uint8Array(0);
+  let padding = 0;
+  if (clean.endsWith("==")) padding = 2;
+  else if (clean.endsWith("=")) padding = 1;
+  const length = clean.length;
+  if (length % 4 === 1) return null;
+  const outLength = Math.floor((length * 3) / 4) - padding;
+  if (outLength < 0) return null;
+  const bytes = new Uint8Array(outLength);
+  let buffer = 0, bits = 0, offset = 0;
+  for (let i = 0; i < length; i++) {
+    const code = clean.charCodeAt(i);
+    if (code === 61) break; // '='
+    if (code >= 128) return null;
+    const value = BASE64_LOOKUP[code];
+    if (value < 0) return null;
+    buffer = (buffer << 6) | value;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      if (offset < outLength) bytes[offset++] = (buffer >> bits) & 0xff;
+    }
+  }
+  return bytes;
+}
+
+/** Pure base64 encoder (QuickJS-safe, no btoa). */
+export function encodeBase64(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i], b1 = i + 1 < bytes.length ? bytes[i + 1] : 0, b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += BASE64_ALPHABET[b0 >> 2];
+    out += BASE64_ALPHABET[((b0 & 3) << 4) | (b1 >> 4)];
+    out += i + 1 < bytes.length ? BASE64_ALPHABET[((b1 & 15) << 2) | (b2 >> 6)] : "=";
+    out += i + 2 < bytes.length ? BASE64_ALPHABET[b2 & 63] : "=";
+  }
+  return out;
+}
+
 /** Decodes a base64 data:image/... URL; returns null for anything else. */
 export function dataUrlToBytes(url: string): Uint8Array | null {
   const match = /^data:image\/[a-z0-9.+-]+(?:;[a-z0-9.+-]+=[a-z0-9.+-]+)*;base64,(.*)$/is.exec(url);
   if (!match) return null;
-  try {
-    const binary = atob(match[1].replace(/\s+/g, ""));
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-  } catch {
-    return null;
-  }
+  return decodeBase64(match[1]);
 }
 
 /** File extension (no dot) for a data URL's media type. */

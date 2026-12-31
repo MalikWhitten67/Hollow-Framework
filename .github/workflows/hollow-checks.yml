@@ -44,7 +44,7 @@ jobs:
         run: bun install
       - name: Build Linux native library
         run: bun run build
-      - name: Check the Linux library exports all 83 ABI symbols
+      - name: Check the Linux library exports all 85 ABI symbols
         run: |
           lib=Core/build/libhollow-linux-x86_64.so
           test -f "$lib"
@@ -82,7 +82,7 @@ jobs:
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           bun run build
           if (-not (Test-Path Core/build/hollow.dll)) { throw "Core/build/hollow.dll was not produced" }
-      - name: Check the DLL exports all 83 ABI symbols
+      - name: Check the DLL exports all 85 ABI symbols
         shell: pwsh
         run: |
           $text = & "C:\msys64\mingw64\bin\objdump.exe" -p Core/build/hollow.dll | Out-String

@@ -80,6 +80,8 @@ export interface HollowNative {
   hollow_draw_text(x: number, y: number, text: string, fontSize: number, color: number, maxWidth: number): void;
   hollow_draw_image_file(x: number, y: number, w: number, h: number, path: string): void;
   hollow_measure_text(text: string, fontSize: number): number;
+  hollow_register_font(family: string, path: string): number;
+  hollow_set_font_family(families: string, weight: number): void;
 
   // Pointer / scroll input
   hollow_has_click(): number;
@@ -191,8 +193,14 @@ export interface HollowHost {
   now(): number;
   /** Optional diagnostic sink; embedded hosts route this to logcat/stderr. */
   log?(message: string): void;
-  preloadImage?(url: string, onReady: () => void): void;
+  preloadImage?(url: string, onReady: () => void, onError?: (message: string) => void): void;
   getCachedImagePath?(url: string): string | undefined;
+  /** Intrinsic dimensions of a resolved/cached image file (used for object-fit sizing). */
+  getImageInfo?(path: string): import("./image-info").ImageInfo | null;
+  /** Drops cached state for one source so it is resolved again on the next frame. */
+  invalidateImage?(url: string): void;
+  /** Drops every cached image (in-memory and on-disk cache files). */
+  clearImageCache?(): void;
   /** Optional audio/video playback session factory (Bun host: FFmpeg-backed). */
   createMediaPlayer?(options: MediaPlayerOptions): HollowMediaPlayer;
   /** Optional persistent storage backend (Bun host: per-app JSON files). */

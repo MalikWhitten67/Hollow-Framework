@@ -3,6 +3,11 @@
 #include <string.h>
 #include <math.h>
 
+/* Shared font engine (stb_truetype/stb_image based). Included here so every
+   backend gets the same registry, fallback stack, measurement and color glyph
+   rasterizer without extra translation units. */
+#include "hollow_font.c"
+
 #define MAX_COMMANDS 16384
 #define MAX_TEXT_BYTES 1024
 #define MAX_KEY_EVENTS 256
@@ -128,6 +133,14 @@ HOLLOW_EXPORT int hollow_get_dropped_key_events(void) {
     return dropped_key_events;
 }
 
+HOLLOW_EXPORT int hollow_register_font(const char *family, const char *path) {
+    return hollow_font_register(family, path);
+}
+
+HOLLOW_EXPORT void hollow_set_font_family(const char *families, int weight) {
+    hollow_font_set_stack(families, weight);
+}
+
 HOLLOW_EXPORT void hollow_clear_commands(void) {
     command_count = 0;
     dropped_commands = 0;
@@ -226,6 +239,16 @@ HOLLOW_EXPORT void hollow_draw_text(
     c->max_width = max_width;
     c->clip_x = clip_x; c->clip_y = clip_y; c->clip_w = clip_w; c->clip_h = clip_h;
     c->clip_radius = clip_radius;
+    {
+        const char *stack = hollow_font_get_stack();
+        if (stack && *stack) {
+            size_t n = strlen(stack);
+            if (n >= sizeof(c->font_family)) n = sizeof(c->font_family) - 1;
+            memcpy(c->font_family, stack, n);
+            c->font_family[n] = '\0';
+        }
+        c->font_weight = hollow_font_get_weight();
+    }
 
     size_t len = strlen(text);
     if (len >= MAX_TEXT_BYTES) len = MAX_TEXT_BYTES - 1;

@@ -466,6 +466,8 @@ typedef GpStatus (WINAPI *FnGdipSetImageAttributesColorMatrix)(GpImageAttributes
 typedef GpStatus (WINAPI *FnGdipDrawImageRectRectI)(GpGraphics *, GpImage *, int, int, int, int, int, int, int, int, int, GpImageAttributes *, void *, void *);
 typedef GpStatus (WINAPI *FnGdipGetImageWidth)(GpImage *, UINT *);
 typedef GpStatus (WINAPI *FnGdipGetImageHeight)(GpImage *, UINT *);
+typedef GpStatus (WINAPI *FnGdipCreateBitmapFromScan0)(int, int, int, int, void *, GpImage **);
+typedef GpStatus (WINAPI *FnGdipDisposeImage)(GpImage *);
 
 static FnGdipCreateFromHDC pGdipCreateFromHDC;
 static FnGdipDeleteGraphics pGdipDeleteGraphics;
@@ -508,6 +510,8 @@ static FnGdipSetImageAttributesColorMatrix pGdipSetImageAttributesColorMatrix;
 static FnGdipDrawImageRectRectI pGdipDrawImageRectRectI;
 static FnGdipGetImageWidth pGdipGetImageWidth;
 static FnGdipGetImageHeight pGdipGetImageHeight;
+static FnGdipCreateBitmapFromScan0 pGdipCreateBitmapFromScan0;
+static FnGdipDisposeImage pGdipDisposeImage;
 
 static int init_gdiplus(void)
 {
@@ -561,6 +565,8 @@ static int init_gdiplus(void)
     LOAD_GDIP(GdipDrawImageRectRectI);
     LOAD_GDIP(GdipGetImageWidth);
     LOAD_GDIP(GdipGetImageHeight);
+    LOAD_GDIP(GdipCreateBitmapFromScan0);
+    LOAD_GDIP(GdipDisposeImage);
 #undef LOAD_GDIP
 
     if (!pGdipCreateFromHDC || !pGdipDeleteGraphics ||
@@ -581,7 +587,8 @@ static int init_gdiplus(void)
         !pGdipSetClipPath || !pGdipResetClip ||
         !pGdipCreateImageAttributes || !pGdipDisposeImageAttributes ||
         !pGdipSetImageAttributesColorMatrix || !pGdipDrawImageRectRectI ||
-        !pGdipGetImageWidth || !pGdipGetImageHeight)
+        !pGdipGetImageWidth || !pGdipGetImageHeight ||
+        !pGdipCreateBitmapFromScan0 || !pGdipDisposeImage)
         return 0;
 
     typedef GpStatus (WINAPI *FnGdiplusStartup)(
@@ -872,6 +879,38 @@ static int draw_shadow_aa(HDC dc, const HollowCommand *c)
  * translation is scaled by the DPI factor inside the matrix. Returns 1 when
  * the command was handled; 0 lets the caller fall back to GDI.
  */
+/* Rasterizes a text command with the shared font engine and draws the
+   straight-RGBA result through GDI+ as a 32bpp ARGB bitmap (the scan0 buffer
+   is converted in place to BGRA). Returns 1 when the text was drawn. */
+static int draw_text_engine_gdiplus(GpGraphics *graphics, const HollowCommand *c, int x_px, int y_px)
+{
+    if (!graphics || !c || !c->text[0] || c->font_size <= 0) return 0;
+    int px = spx(c->font_size);
+    if (px <= 0) return 0;
+    int max_w = c->max_width > 0 ? spx(c->max_width) : 0;
+    int weight = c->font_weight > 0 ? c->font_weight : 400;
+    int w = 0, h = 0;
+    unsigned char *rgba = hollow_font_render(c->text, px, weight, c->color, max_w, c->font_family, &w, &h);
+    if (!rgba) return 0;
+    if (w <= 0 || h <= 0) {
+        hollow_font_free(rgba);
+        return 0;
+    }
+    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+        unsigned char tmp = rgba[i * 4 + 0];
+        rgba[i * 4 + 0] = rgba[i * 4 + 2];
+        rgba[i * 4 + 2] = tmp;
+    }
+    GpImage *bitmap = NULL;
+    int drawn = 0;
+    if (pGdipCreateBitmapFromScan0(w, h, w * 4, 0x26200A /* PixelFormat32bppARGB */, rgba, &bitmap) == 0 && bitmap) {
+        if (pGdipDrawImageRectI(graphics, bitmap, x_px, y_px, w, h) == 0) drawn = 1;
+        pGdipDisposeImage(bitmap);
+    }
+    hollow_font_free(rgba);
+    return drawn;
+}
+
 static int draw_gdiplus_command(HDC dc, const HollowCommand *c, int transformed)
 {
     if (!init_gdiplus())
@@ -962,6 +1001,11 @@ static int draw_gdiplus_command(HDC dc, const HollowCommand *c, int transformed)
     }
     case HOLLOW_CMD_TEXT: {
         if (!c->text[0] || c->font_size <= 0) { ok = 1; break; }
+        if (hollow_font_available() &&
+            draw_text_engine_gdiplus(graphics, c, spx(c->x), spx(c->y))) {
+            ok = 1;
+            break;
+        }
         GpFontFamily *family = NULL;
         GpFont *font = NULL;
         GpStringFormat *format = NULL;
@@ -1237,6 +1281,14 @@ static void render_commands(HDC dc, const RECT *dirty)
 
         case HOLLOW_CMD_TEXT:
         {
+            if (hollow_font_available() && init_gdiplus()) {
+                GpGraphics *text_g = NULL;
+                if (pGdipCreateFromHDC(dc, &text_g) == 0 && text_g) {
+                    int drawn = draw_text_engine_gdiplus(text_g, c, spx(c->x), spx(c->y));
+                    pGdipDeleteGraphics(text_g);
+                    if (drawn) break;
+                }
+            }
             HFONT f = get_font(spx(c->font_size));
 
             if (!f || c->text[0] == '\0')
@@ -2299,6 +2351,13 @@ HOLLOW_EXPORT int hollow_measure_text(
 {
     if (!text)
         return 0;
+
+    if (hollow_font_available()) {
+        float s = hollow_platform_get_dpi_scale();
+        if (s <= 0.0f) s = 1.0f;
+        int width_px = hollow_font_measure(text, spx(font_size), hollow_font_get_weight(), hollow_font_get_stack());
+        return (int)((float)width_px / s + 0.5f);
+    }
 
     HDC dc = GetDC(NULL);
 

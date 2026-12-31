@@ -4,6 +4,7 @@ import { reportDiagnostic } from "./devtools";
 import { parseMediaFrameId } from "./media-frame";
 import { isIdentityTransform } from "./transform";
 import { colorToArgb, parseCssColor } from "./shadow";
+import { getDefaultFontStack, getDefaultFontWeight } from "./fonts";
 
 /** Must match HOLLOW_COLOR_NONE in Core/hollow.h (-1 as a signed 32-bit int). */
 const NO_COLOR = -1;
@@ -146,6 +147,10 @@ export function createNativeRenderer(native: HollowNative) {
           } else {
             const textColor = parseColorValue(cmd.color, commandOpacity);
             if (textColor.alpha > 0) {
+              s.hollow_set_font_family(
+                cmd.fontFamily ?? getDefaultFontStack(),
+                cmd.fontWeight ?? getDefaultFontWeight()
+              );
               s.hollow_draw_text(
                 Math.round(cmd.x), Math.round(cmd.y), cmd.text,
                 Math.round(cmd.fontSize), textColor.color,

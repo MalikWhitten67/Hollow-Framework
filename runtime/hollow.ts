@@ -11,7 +11,7 @@ import {
   recordFrame,
   reportDiagnostic,
 } from "./devtools";
-import { preloadImages } from "./images";
+import { preloadImages, subscribeImages } from "./images";
 import { applyTransitionsBatch, resetTransitions, setTransitionFrameScheduler } from "./transitions";
 import { matchMediaQuery, setResponsiveViewport } from "./responsive";
 import {
@@ -37,6 +37,8 @@ import { beginRender, setRenderScheduler, commitRender, batchUpdates, flushUnmou
 import { resetComponentInstances } from "./component";
 import { resetHostRefs } from "./refs";
 import { setMeasureFn } from "./measure";
+import { getDefaultFontStack, getDefaultFontWeight } from "./fonts";
+import { normalizeFontWeight } from "./layout";
 import { pollTrayEvents } from "./platform";
 import { registerFullscreenBackend } from "./fullscreen";
 import { updateCursor, cursorCode , computeCursor} from "./cursor";
@@ -135,7 +137,7 @@ const CSS_LAYOUT_PROPERTIES: Record<string, string> = {
   width:"width",height:"height","min-width":"minWidth","max-width":"maxWidth","min-height":"minHeight","max-height":"maxHeight","aspect-ratio":"aspectRatio","box-sizing":"boxSizing",padding:"padding",
   "padding-top":"paddingTop","padding-right":"paddingRight","padding-bottom":"paddingBottom","padding-left":"paddingLeft",
   margin:"margin","margin-top":"marginTop","margin-right":"marginRight","margin-bottom":"marginBottom","margin-left":"marginLeft",
-  gap:"gap","row-gap":"rowGap","column-gap":"columnGap","font-size":"fontSize","font-weight":"fontWeight","font-style":"fontStyle","line-height":"lineHeight",
+  gap:"gap","row-gap":"rowGap","column-gap":"columnGap","font-size":"fontSize","font-family":"fontFamily","font-weight":"fontWeight","font-style":"fontStyle","line-height":"lineHeight","object-fit":"objectFit",
   "flex-direction":"flexDirection","flex-wrap":"flexWrap",display:"display","align-items":"alignItems","align-self":"alignSelf",
   "justify-content":"justifyContent","grid-template-columns":"gridTemplateColumns",position:"position",top:"top",right:"right",bottom:"bottom",left:"left","z-index":"zIndex",
   "text-align":"textAlign","white-space":"whiteSpace","text-overflow":"textOverflow","text-decoration":"textDecoration",
@@ -156,7 +158,7 @@ const CSS_LAYOUT_PROPERTIES: Record<string, string> = {
 };
 const CSS_UNITLESS = new Set(["flex","flex-shrink","font-weight","opacity","z-index","line-height"]);
 
-const CSS_NUMERIC = new Set(["width","height","min-width","max-width","min-height","max-height","aspect-ratio","padding","padding-top","padding-right","padding-bottom","padding-left","margin","margin-top","margin-right","margin-bottom","margin-left","gap","row-gap","column-gap","font-size","line-height","opacity","z-index","top","right","bottom","left","flex","flex-grow","flex-shrink","flex-basis","border-radius","border-width","border-top-width","border-right-width","border-bottom-width","border-left-width",
+const CSS_NUMERIC = new Set(["width","height","min-width","max-width","min-height","max-height","aspect-ratio","padding","padding-top","padding-right","padding-bottom","padding-left","margin","margin-top","margin-right","margin-bottom","margin-left","gap","row-gap","column-gap","font-size","font-weight","line-height","opacity","z-index","top","right","bottom","left","flex","flex-grow","flex-shrink","flex-basis","border-radius","border-width","border-top-width","border-right-width","border-bottom-width","border-left-width",
 "margin-inline-start","margin-inline-end","margin-block-start","margin-block-end",
 "padding-inline-start","padding-inline-end","padding-block-start","padding-block-end",
 "inset-inline-start","inset-inline-end","inset-block-start","inset-block-end"]);
@@ -217,6 +219,8 @@ interface InheritedTextStyle {
   direction?: "rtl" | "ltr";
   whiteSpace?: string;
   textAlign?: string;
+  fontFamily?: string;
+  fontWeight?: number;
 }
 
 /** Parses a numeric style value (number or "<n>px" / bare number string). */
@@ -421,10 +425,20 @@ export function applyNativeCss(native: Awaited<ReturnType<typeof initNative>>, t
     const ownTextAlign = typeof style.textAlign === "string" && style.textAlign ? style.textAlign : undefined;
     const textAlign = ownTextAlign ?? parentInherited.textAlign;
     if (textAlign !== undefined) style.textAlign = textAlign;
+    const ownFontFamily = typeof style.fontFamily === "string" && style.fontFamily.trim()
+      ? style.fontFamily.trim()
+      : undefined;
+    const fontFamily = ownFontFamily ?? parentInherited.fontFamily;
+    if (fontFamily !== undefined) style.fontFamily = fontFamily;
+    const ownFontWeight = normalizeFontWeight(style.fontWeight);
+    const fontWeight = ownFontWeight ?? parentInherited.fontWeight;
+    if (fontWeight !== undefined) style.fontWeight = fontWeight;
     inheritedStyles[i] = {
       direction: ownDirection ?? parentInherited.direction,
       whiteSpace,
       textAlign,
+      fontFamily,
+      fontWeight,
     };
     targetStyles[i] = style;
   }
@@ -457,9 +471,16 @@ export async function createWindow(
     animationScale: host.animationScale ?? 1,
   });
 
-  setMeasureFn((text, fontSize) =>
-    native.hollow_measure_text(text, fontSize)
-  );
+  // Measurement needs the same family stack/weight the painter uses. Passing
+  // undefined keeps the app-level default family stack set via
+  // setDefaultFontFamily().
+  setMeasureFn((text, fontSize, fontFamily, fontWeight) => {
+    native.hollow_set_font_family(
+      fontFamily ?? getDefaultFontStack(),
+      fontWeight ?? getDefaultFontWeight()
+    );
+    return native.hollow_measure_text(text, fontSize);
+  });
 
   if (opts.scrollbar) setScrollbarStyle(opts.scrollbar);
 
@@ -664,6 +685,8 @@ export async function createWindow(
   }
 
   setRenderScheduler(scheduleRender);
+  // Image load/error/invalidation events repaint the window.
+  const unsubscribeImages = subscribeImages(scheduleRender);
 
   let closed = false;
   // CSS transitions request their next animation frame on the host timer so
@@ -718,6 +741,7 @@ export async function createWindow(
       }
       setTransitionFrameScheduler(null);
       setMotionFrameScheduler(null);
+      unsubscribeImages();
       unsubscribeMotionPreferences();
       resetTransitions();
       resetMotion();

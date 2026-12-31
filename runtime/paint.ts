@@ -2,7 +2,7 @@ import type { LayoutNode } from "./layout";
 import { computeScrollbar, getScrollY, getScrollbarStyle, getScrollContainerY, computeScrollContainerScrollbar } from "./scroll";
 import { isThumbActive } from "./scroll-drag";
 import { measureText } from "./measure";
-import { getCachedImagePath } from "./images";
+import { getCachedImagePath, getImageInfo } from "./images";
 import { isOverlayNode } from "./stacking";
 import { colorToHex8, parseBoxShadow, parseCssColor, type BoxShadow } from "./shadow";
 import { reportDiagnostic } from "./devtools";
@@ -32,7 +32,7 @@ export type PaintCommand =
   | { type: "roundrect"; x: number; y: number; width: number; height: number; color: string; radius: number; borderWidth: number; borderColor: string; transform?: TransformMatrix; opacity?: number }
   | { type: "shadow"; x: number; y: number; width: number; height: number; radius: number; color: string; blur: number; offsetX: number; offsetY: number; spread: number; inset: boolean; transform?: TransformMatrix; opacity?: number }
   | { type: "gradient"; x: number; y: number; width: number; height: number; from: string; to: string; direction: "vertical" | "horizontal"; transform?: TransformMatrix; opacity?: number }
-  | { type: "text"; x: number; y: number; text: string; fontSize: number; color: string; maxWidth?: number; transform?: TransformMatrix; opacity?: number }
+  | { type: "text"; x: number; y: number; text: string; fontSize: number; color: string; maxWidth?: number; fontFamily?: string; fontWeight?: number; transform?: TransformMatrix; opacity?: number }
   | { type: "clip"; x: number; y: number; width: number; height: number; radius?: number }
   | { type: "image"; x: number; y: number; width: number; height: number; path: string; transform?: TransformMatrix; opacity?: number };
 
@@ -181,11 +181,18 @@ function ownNodeTransform(node: LayoutNode, scrollY: number, motion: MotionValue
  * Shortens a line to fit maxWidth, ending with "..." when content is cut. The
  * bitmap text font is ASCII, so three dots stand in for the CSS ellipsis.
  */
-function ellipsizeLine(line: string, maxWidth: number, fontSize: number, force = false): string {
+function ellipsizeLine(
+  line: string,
+  maxWidth: number,
+  fontSize: number,
+  force = false,
+  fontFamily?: string,
+  fontWeight?: number
+): string {
   const dots = "...";
-  const dotsWidth = measureText(dots, fontSize);
+  const dotsWidth = measureText(dots, fontSize, fontFamily, fontWeight);
   if (maxWidth <= 0) return line;
-  const lineWidth = measureText(line, fontSize);
+  const lineWidth = measureText(line, fontSize, fontFamily, fontWeight);
   if (!force && lineWidth <= maxWidth) return line;
   if (dotsWidth > maxWidth) return "";
   // force (height clamp) adds the ellipsis even when the last visible line
@@ -195,7 +202,7 @@ function ellipsizeLine(line: string, maxWidth: number, fontSize: number, force =
   let high = line.length;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (measureText(line.slice(0, mid), fontSize) + dotsWidth <= maxWidth) low = mid;
+    if (measureText(line.slice(0, mid), fontSize, fontFamily, fontWeight) + dotsWidth <= maxWidth) low = mid;
     else high = mid - 1;
   }
   return line.slice(0, low).trimEnd() + dots;
@@ -215,6 +222,12 @@ function paintText(
   if (opacity < 0.999) tf.opacity = opacity;
 
   const fontSize = node.fontSize ?? 16;
+  const fontFamily = node.fontFamily;
+  const fontWeight = node.fontWeight;
+  // Keep the command shape unchanged when no font was inherited.
+  const font: { fontFamily?: string; fontWeight?: number } = {};
+  if (fontFamily) font.fontFamily = fontFamily;
+  if (fontWeight) font.fontWeight = fontWeight;
   const lineHeight = fontSize * 1.4;
   const firstLineY = y + (node.height - lineHeight) / 2;
   // text-overflow: ellipsis clips lines wider than the box (and lines that do
@@ -227,11 +240,11 @@ function paintText(
     const visible = overflowLines ? rawLines.slice(0, maxVisible) : rawLines;
     const width = node.width;
     lines = visible.map((line, index) => {
-      if (width > 0 && measureText(line, fontSize) > width) {
-        return ellipsizeLine(line, width, fontSize);
+      if (width > 0 && measureText(line, fontSize, fontFamily, fontWeight) > width) {
+        return ellipsizeLine(line, width, fontSize, false, fontFamily, fontWeight);
       }
       if (overflowLines && index === visible.length - 1) {
-        return ellipsizeLine(line, width, fontSize, true);
+        return ellipsizeLine(line, width, fontSize, true, fontFamily, fontWeight);
       }
       return line;
     });
@@ -256,9 +269,9 @@ function paintText(
     let textX = node.x;
 
     if (node.textAlign === "center") {
-      textX += Math.max(0, (node.width - measureText(line, fontSize)) / 2);
+      textX += Math.max(0, (node.width - measureText(line, fontSize, fontFamily, fontWeight)) / 2);
     } else if (node.textAlign === "right") {
-      textX += Math.max(0, node.width - measureText(line, fontSize));
+      textX += Math.max(0, node.width - measureText(line, fontSize, fontFamily, fontWeight));
     }
 
     const selectionLineStart = Math.max(lineStart, start);
@@ -273,8 +286,8 @@ function paintText(
       const before = line.slice(0, localStart);
       const selected = line.slice(localStart, Math.max(localStart, localEnd));
       const after = line.slice(Math.max(localStart, localEnd));
-      const beforeWidth = measureText(before, fontSize);
-      const selectedWidth = measureText(selected, fontSize);
+      const beforeWidth = measureText(before, fontSize, fontFamily, fontWeight);
+      const selectedWidth = measureText(selected, fontSize, fontFamily, fontWeight);
       commands.push({
         type: "rect",
         x: textX + beforeWidth,
@@ -284,9 +297,9 @@ function paintText(
         color: SELECTION_COLOR,
         ...tf,
       });
-      if (before) commands.push({ type: "text", x: textX, y: lineY, text: before, fontSize, color: normalColor, ...tf });
-      if (selected) commands.push({ type: "text", x: textX + beforeWidth, y: lineY, text: selected, fontSize, color: SELECTION_TEXT_COLOR, ...tf });
-      if (after) commands.push({ type: "text", x: textX + beforeWidth + selectedWidth, y: lineY, text: after, fontSize, color: normalColor, ...tf });
+      if (before) commands.push({ type: "text", x: textX, y: lineY, text: before, fontSize, color: normalColor, ...font, ...tf });
+      if (selected) commands.push({ type: "text", x: textX + beforeWidth, y: lineY, text: selected, fontSize, color: SELECTION_TEXT_COLOR, ...font, ...tf });
+      if (after) commands.push({ type: "text", x: textX + beforeWidth + selectedWidth, y: lineY, text: after, fontSize, color: normalColor, ...font, ...tf });
     } else {
       if (line) {
         commands.push({
@@ -297,11 +310,12 @@ function paintText(
           fontSize,
           color: normalColor,
           maxWidth: node.width,
+          ...font,
           ...tf,
         });
       }
       if (includesNewline) {
-        const lineWidth = measureText(line, fontSize);
+        const lineWidth = measureText(line, fontSize, fontFamily, fontWeight);
         commands.push({
           type: "rect",
           x: textX + lineWidth,
@@ -316,7 +330,7 @@ function paintText(
 
     if (!hasSelection && caret !== undefined && caret >= lineStart && caret <= lineEnd) {
       const localCaret = caret - lineStart;
-      const caretX = textX + measureText(line.slice(0, localCaret), fontSize);
+      const caretX = textX + measureText(line.slice(0, localCaret), fontSize, fontFamily, fontWeight);
       commands.push({
         type: "rect",
         x: caretX,
@@ -415,15 +429,31 @@ function paintNode(
     const path = getCachedImagePath(node.imageSrc);
     if (path) {
       const imageRadius = clampClipRadius(node.borderRadius ?? 0, node.width, node.height);
-      const image: PaintCommand = { type: "image", x: node.x, y, width: node.width, height: node.height, path, ...tf };
-      if (imageRadius > 0 && !transform) {
-        // Rounded images use a temporary rounded clip intersected with the
+      const fit = node.imageFit ?? "stretch";
+      const info = fit === "stretch" ? null : getImageInfo(path);
+      let drawX = node.x, drawY = y, drawW = node.width, drawH = node.height;
+      let cropToBox = false;
+      if (info && info.width > 0 && info.height > 0 && fit !== "stretch") {
+        let scale = 1;
+        if (fit === "contain") scale = Math.min(node.width / info.width, node.height / info.height);
+        else if (fit === "cover") scale = Math.max(node.width / info.width, node.height / info.height);
+        else if (fit === "scale-down") scale = Math.min(1, node.width / info.width, node.height / info.height);
+        // "none" and "center" keep the intrinsic size.
+        drawW = info.width * scale;
+        drawH = info.height * scale;
+        drawX = node.x + (node.width - drawW) / 2;
+        drawY = y + (node.height - drawH) / 2;
+        cropToBox = fit === "cover" || drawX < node.x || drawY < y || drawX + drawW > node.x + node.width || drawY + drawH > y + node.height;
+      }
+      const image: PaintCommand = { type: "image", x: drawX, y: drawY, width: drawW, height: drawH, path, ...tf };
+      if ((imageRadius > 0 || cropToBox) && !transform) {
+        // Rounded/cropped images use a temporary clip intersected with the
         // surrounding clip, then restore that surrounding clip (or clear the
         // clip when there is none, e.g. command lists painted without a
         // viewport clip). A transformed image skips its own rounded clip:
         // clips are axis-aligned, so an unrotated rounded box would cut a
         // rotated image incorrectly. An ancestor rounded clip still applies.
-        const ownImageClip = makeClip(node.x, y, node.width, node.height, imageRadius);
+        const ownImageClip = makeClip(node.x, y, node.width, node.height, cropToBox ? imageRadius : imageRadius);
         const imageClip = clip ? intersectClips(clip, ownImageClip) : ownImageClip;
         if (imageClip.w > 0 && imageClip.h > 0) {
           commands.push(clipCommand(imageClip));

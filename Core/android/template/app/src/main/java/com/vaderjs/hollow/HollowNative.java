@@ -13,7 +13,7 @@ final class HollowNative {
 
     private HollowNative() {}
 
-    static native boolean nativeStart(String source, String platform, long nowMs);
+    static native boolean nativeStart(String source, String platform, long nowMs, String assetDir, String cacheDir);
     /** Pumps QuickJS timers/jobs; returns 1 while the app should keep ticking. */
     static native int nativePump(long nowMs);
     static native boolean nativeHasPending();

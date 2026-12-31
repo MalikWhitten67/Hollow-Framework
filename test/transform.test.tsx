@@ -650,6 +650,7 @@ describe("native renderer transform bracket", () => {
       hollow_fill_round_rect: record("fill_round_rect"),
       hollow_draw_image_file: record("draw_image_file"),
       hollow_draw_text: record("draw_text"),
+      hollow_set_font_family: record("set_font_family"),
       hollow_request_redraw: record("request_redraw"),
       hollow_request_redraw_rect: record("request_redraw_rect"),
     } as unknown as HollowNative;
@@ -711,6 +712,7 @@ describe("native renderer transform bracket", () => {
         ["clear_commands"],
         ["set_clip", 0, 0, 200, 100],
         set,
+        ["set_font_family", "", 400],
         ["draw_text", 0, 0, "Hi", 12, 0xffffff, 0],
         RESET,
         set,

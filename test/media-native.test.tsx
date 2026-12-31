@@ -376,6 +376,7 @@ describe("native renderer media surfaces", () => {
       hollow_fill_round_rect: record("fill_round_rect"),
       hollow_draw_image_file: record("draw_image_file"),
       hollow_draw_text: record("draw_text"),
+      hollow_set_font_family: record("set_font_family"),
       hollow_media_draw: record("media_draw"),
       hollow_request_redraw: record("request_redraw"),
       hollow_request_redraw_rect: record("request_redraw_rect"),

@@ -28,6 +28,11 @@ HollowQuickJs *hollow_quickjs_create(
 
 void hollow_quickjs_destroy(HollowQuickJs *rt);
 
+/* Optional app files directories (Android): bundled APK assets extracted to
+ * asset_dir and a writable cache_dir for rasterized images. Either may be
+ * NULL/empty. Call before evaluating the bundle so JS image sources resolve. */
+void hollow_quickjs_set_directories(HollowQuickJs *rt, const char *asset_dir, const char *cache_dir);
+
 /* Evaluates a global script (a Bun IIFE bundle). Returns 1 on success and 0 on
  * a JS syntax/runtime error, which is reported through the log callback. */
 int hollow_quickjs_eval(

@@ -48,6 +48,8 @@ const SCHEMA = {
   hollow_get_client_size:     { args: ["ptr","ptr"], returns: "void" },
   hollow_consume_resized:     { args: [], returns: "i32" },
   hollow_measure_text:        { args: ["cstring","i32"], returns: "i32" },
+  hollow_register_font:       { args: ["cstring","cstring"], returns: "i32" },
+  hollow_set_font_family:     { args: ["cstring","i32"], returns: "void" },
   hollow_has_scroll:          { args: [], returns: "i32" },
   hollow_get_scroll_delta:    { args: [], returns: "i32" },
   hollow_get_scroll_x:        { args: [], returns: "i32" },

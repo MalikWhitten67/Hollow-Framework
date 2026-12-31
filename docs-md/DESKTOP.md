@@ -10,8 +10,10 @@ loaded through Bun FFI from one native library per OS:
 
 Both backends `#include` the shared `Core/common/hollow_core.c` (commands,
 input queues, DPI, box-shadow command) and `Core/common/hollow_css.c` (CSS), and
-export the same 83 `hollow_*` functions declared in `Core/hollow.h` and
-requested by `runtime/native-bun.ts` (the newest is `hollow_fill_shadow`).
+export the same 85 `hollow_*` functions declared in `Core/hollow.h` and
+requested by `runtime/native-bun.ts` (the newest are `hollow_register_font`
+and `hollow_set_font_family` for custom fonts). They pull in the shared C font
+engine in `Core/common/hollow_font.c` (stb_truetype) through `hollow_core.c`.
 
 ## 1. Prerequisites
 
@@ -700,7 +702,7 @@ Verified in the Linux workspace:
 
 - `bun run build` → `dist/HollowDemo` (154 MB, Bun runtime embedded) with
   `Core/build/libhollow-linux-x86_64.so` (106 KB) inside it, built with gcc
-  12.2 and 0 warnings under `-Wall -Wextra`; all 69 ABI symbols of that build were exported (the ABI is now 83 symbols, newest `hollow_fill_shadow`; rebuild before re-checking).
+  12.2 and 0 warnings under `-Wall -Wextra`; all 69 ABI symbols of that build were exported (the ABI is now 85 symbols, newest `hollow_register_font`/`hollow_set_font_family`; rebuild before re-checking).
 - The compiled `dist/HollowDemo` was copied alone to `/tmp` and run from an
   unrelated working directory (no `Core/build/` nearby) under `xvfb-run`: it
   extracted the library to `~/.cache/hollow/native/<hash>/` and stayed in its
@@ -709,7 +711,7 @@ Verified in the Linux workspace:
   this environment and no synthetic input was injected.
 - The Windows backend cross-compiled from Linux with `x86_64-w64-mingw32-gcc`
   through `bun run build --platform=win32` → `dist/HollowDemo.exe` (156 MB):
-  the embedded `Core/build/hollow.dll` exported all 69 ABI symbols of that build (now 83, newest `hollow_fill_shadow`) and imports
+  the embedded `Core/build/hollow.dll` exported all 69 ABI symbols of that build (now 85, newest `hollow_register_font`/`hollow_set_font_family`) and imports
   only `GDI32`, `KERNEL32`, `MSIMG32`, `OLE32`, `SHELL32`, `USER32` and
   `msvcrt`. The executable's PE subsystem is `2` (Windows GUI, no console
   window); with `--console` it is `3` (console).
@@ -718,8 +720,7 @@ Verified in the Linux workspace:
 - Linux clipboard, dialogs and notifications in WSL (Ubuntu 24.04, GTK 3.24,
   X11 1.8, Cairo 1.18): `Core/linux/linux.c` compiles clean with
   `-Wall -Wextra` both with GTK 3 (`-DHOLLOW_HAVE_GTK3`) and without it, and
-  both builds export all 83 ABI symbols (95 `hollow_*` exports including internal
-  helpers). Clipboard: copying `Hello, 世界 ✓ clip` in-process returns the
+  both builds export all 85 ABI symbols (plus internal `hollow_*` helpers). Clipboard: copying `Hello, 世界 ✓ clip` in-process returns the
   required size 23 from the `(NULL, 0)` probe, fills the buffer on the second
   call, reports 23 for a 4-byte buffer without writing to it, and is served
   intact to `xclip -o -selection clipboard` while `hollow_poll_events` runs;
