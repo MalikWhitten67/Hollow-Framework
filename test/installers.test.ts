@@ -19,15 +19,16 @@ function stageLinuxPackage(root: string): { exitCode: number | null; output: str
       "--target=linux",
       "--format=deb,appimage",
       "--skip-build",
+      "--no-install-tools",
       "--arch=x64",
       `--app-root=${root}`,
     ],
     {
       cwd: root,
-      // An empty PATH and an empty home folder make every external packaging
-      // tool "missing" (including a previously downloaded appimagetool in
-      // ~/.local/bin), so the run deterministically only stages the
-      // definitions and exits non-zero.
+      // --no-install-tools plus an empty PATH and home folder make every
+      // external packaging tool "missing" (including a previously downloaded
+      // appimagetool in ~/.local/bin), so the run deterministically only
+      // stages the definitions and exits non-zero.
       env: { ...process.env, PATH: emptyBin, HOME: emptyHome, USERPROFILE: emptyHome },
       stdout: "pipe",
       stderr: "pipe",

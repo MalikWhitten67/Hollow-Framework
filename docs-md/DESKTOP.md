@@ -121,9 +121,10 @@ hollow package --format=nsis                                # Windows: NSIS setu
 hollow package --target=win32 --format=all --arch=x64
 hollow package --target=linux --format=deb,appimage
 hollow package --skip-build                                 # reuse dist/<Name>[.exe]
+hollow package --no-install-tools                           # stage definitions only; skip tool installation
 ```
 
-Options: `--target=win32|linux|all` (default: this host's target), `--format=nsis|msi|deb|appimage|all` (comma-separated, default: every format for each target), `--arch=x64|arm64` (default: host arch), `--skip-build`, `--install-tools`, `--app-root=<dir>`, `--name=<name>`, `--version=<v>` and `--help`.
+Options: `--target=win32|linux|all` (default: this host's target), `--format=nsis|msi|deb|appimage|all` (comma-separated, default: every format for each target), `--arch=x64|arm64` (default: host arch), `--skip-build`, `--no-install-tools` (`HOLLOW_NO_INSTALL_TOOLS=1` does the same), `--install-tools` (still accepted; also accepts the WiX EULA), `--app-root=<dir>`, `--name=<name>`, `--version=<v>` and `--help`.
 
 | Target | Format | Definition under `build/installers/` | Artifact in `dist/` | External tool |
 | --- | --- | --- | --- | --- |
@@ -132,7 +133,7 @@ Options: `--target=win32|linux|all` (default: this host's target), `--format=nsi
 | Linux | `deb` | `linux/deb/<package>_<version>_<arch>/` with `DEBIAN/control` (GTK 3/GStreamer `Depends`, codec `Recommends`), `usr/bin/<Name>`, `.desktop` entry and `usr/share/pixmaps/<package>.png` | `<package>_<version>_<arch>.deb` | `dpkg-deb` (`--root-owner-group`) |
 | Linux | `appimage` | `linux/appimage/<Name>.AppDir` with `AppRun`, `usr/bin/<Name>`, `.desktop` entry, root PNG icon and, on a Linux host with GStreamer, `usr/lib/hollow-gstreamer/` | `<Name>-<version>-<arch>.AppImage` | `appimagetool` (FUSE, or `APPIMAGE_EXTRACT_AND_RUN=1`) |
 
-Metadata comes from `package.json` `"hollow"` (`name`, `appName`, `version`, `description`, `publisher`, `copyright`, `homepage`, `icon`) with `package.json` fallbacks; `--name` and `--version` override it. Windows uses a `.ico` icon (auto-detected at `assets/icon.ico`, `icon.ico`, `build/icon.ico`, `resources/icon.ico`, `assets/app.ico`, `app.ico`); Linux uses a `.png` (`assets/icon.png`, `icon.png`, `build/icon.png`, `resources/icon.png`, ...) and generates a 256x256 fallback PNG when none is found. When a required tool is missing, the definition/staging tree is still written, the exact finishing command is printed, and the command exits non-zero; per-format failures warn and continue with the remaining formats. The missing tools are listed at the end with the commands to install them (`winget install NSIS.NSIS`, `choco install nsis`/`scoop install nsis`, the .NET SDK plus `dotnet tool install --global wix`, `apt-get install dpkg-dev`/`dnf install dpkg`/`pacman -S dpkg`, or the appimagetool download to `~/.local/bin`). Pass `--install-tools` to run those install commands automatically before packaging: NSIS through winget/choco/scoop, the .NET SDK and `wix` through `dotnet tool install --global wix`, `dpkg-deb` through the system package manager (using `sudo -n`, so run as root or have passwordless sudo), and appimagetool downloaded from the AppImage GitHub release into `~/.local/bin`. `--install-tools` also runs `wix eula accept wix7` for WiX v7+, which accepts the Open Source Maintenance Fee EULA on your behalf (only use the flag if you agree to it); without the flag, a WiX EULA failure prints that command for you to run once yourself. `build/` is gitignored and can be deleted once `dist/` holds the installers. The executable must be built on its target platform (the Linux backend needs gcc/X11/Cairo on Linux), while the installer definitions and staging trees are generated on any host.
+Metadata comes from `package.json` `"hollow"` (`name`, `appName`, `version`, `description`, `publisher`, `copyright`, `homepage`, `icon`) with `package.json` fallbacks; `--name` and `--version` override it. Windows uses a `.ico` icon (auto-detected at `assets/icon.ico`, `icon.ico`, `build/icon.ico`, `resources/icon.ico`, `assets/app.ico`, `app.ico`); Linux uses a `.png` (`assets/icon.png`, `icon.png`, `build/icon.png`, `resources/icon.png`, ...) and generates a 256x256 fallback PNG when none is found. Missing tools are installed automatically before packaging: NSIS through winget/choco/scoop, the .NET SDK and `wix` through `dotnet tool install --global wix`, `dpkg-deb` through the system package manager (using `sudo -n`, so run as root or have passwordless sudo), and appimagetool downloaded from the AppImage GitHub release into `~/.local/bin`. Pass `--no-install-tools` (or set `HOLLOW_NO_INSTALL_TOOLS=1`) to skip automatic installation. If an automatic install does not succeed or is disabled, the definition/staging tree is still written, the exact finishing command and manual install steps are printed, and the command exits non-zero; per-format failures warn and continue with the remaining formats. The manual steps are `winget install NSIS.NSIS`, `choco install nsis`/`scoop install nsis`, the .NET SDK plus `dotnet tool install --global wix`, `apt-get install dpkg-dev`/`dnf install dpkg`/`pacman -S dpkg`, or the appimagetool download to `~/.local/bin`. `--install-tools` is still accepted and additionally runs `wix eula accept wix7` for WiX v7+, which accepts the Open Source Maintenance Fee EULA on your behalf (only use the flag if you agree to it); without it, a WiX EULA failure prints that command for you to run once yourself. `build/` is gitignored and can be deleted once `dist/` holds the installers. The executable must be built on its target platform (the Linux backend needs gcc/X11/Cairo on Linux), while the installer definitions and staging trees are generated on any host. On drives whose folder permissions are too open for `dpkg-deb` (such as WSL's `/mnt/c`, where DrvFs reports 0777), `buildDeb` copies the staged tree to a temporary folder, normalises directory/file permissions (0755/0644/0755 for `usr/bin`) and builds the `.deb` there before copying it to `dist/`; `build/` keeps the staged tree and the temporary folder is removed.
 
 Linux installers carry the media stack so an installed app plays audio and video without extra manual steps. The `.deb` writes `Depends: libx11-6, libcairo2, libgtk-3-0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good` and `Recommends: gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav` in `DEBIAN/control`; apt installs Recommends by default, so a normal install adds H.264/AAC decoding without making the package fail on repositories that lack those codec packages. When packaging runs on Linux with a GStreamer 1.0 runtime installed, the AppDir also gets `usr/lib/hollow-gstreamer/`: a curated plugin set (core elements, playback, app, auto-detect, audio/video conversion and scaling, parsers, MP4/Matroska/OGG/MP3/WAV/Vorbis/Theora/Opus/VPX/FLAC, Soup HTTP, libav, PulseAudio/ALSA/OSS), `libgstreamer-1.0`/`libgstapp-1.0`, the `gst-plugin-scanner`, and the plugins' non-system codec/audio/network library dependencies (found with `ldd`) flattened into `usr/lib/hollow-gstreamer/lib/`. Desktop libraries (glibc/compiler runtime, X11/GL/Wayland, GTK 3, cairo/fonts, glib, D-Bus, zlib/bz2/lzma/zstd and similar) still come from the host. `AppRun` exports `LD_LIBRARY_PATH`, `GST_PLUGIN_SYSTEM_PATH_1_0`, `GST_PLUGIN_SCANNER` and a per-app `GST_REGISTRY_1_0` under `${XDG_CACHE_HOME:-$HOME/.cache}` only when the bundle directory exists, so an AppImage staged without GStreamer falls back to the system runtime. Plugins missing on the packaging host (for example `libgstlibav.so` without `gstreamer1.0-libav`) are listed in a packaging note, and plugins with unresolved `ldd` dependencies are skipped with a warning.
 
@@ -759,22 +760,31 @@ Verified in the Linux workspace:
   builds. The build-script runtime-plugin auto-install path was not exercised
   there (no bun or sudo in the WSL image). Not yet exercised on a bare-metal
   desktop or with a hardware-accelerated video sink.
-- Linux installers, exercised in WSL (Ubuntu 24.04, Bun 1.5.0, copied to a
-  Linux-filesystem temp folder because DrvFs gives `dpkg-deb` a 0777 control
-  directory): `bun scripts/installers.ts --target=linux --format=deb,appimage
-  --skip-build --arch=x64 --install-tools` downloaded `appimagetool` into
-  `~/.local/bin`, built `dist/hollow_0.1.0_amd64.deb` (`dpkg-deb --info`
-  confirmed the `Depends`/`Recommends` lines and `--contents` the payload) and
-  `dist/HollowDemo-0.1.0-x64.AppImage`. On that host the AppImage bundled 31
-  plugins, 29 libraries and the scanner (16.8 MB, AppDir 18 MB); the media
-  harness passed all 10 parts when run through `APPIMAGE_EXTRACT_AND_RUN=1` with
-  all `GST_*` variables unset, and `LD_DEBUG=libs` showed `libgstreamer-1.0`,
-  `libgstapp-1.0`, `libpulsecommon` and `libvpx` plus every plugin loading from
-  the extracted `usr/lib/hollow-gstreamer/` folder with no `libgst*` loaded from
-  outside the bundle; the registry was created in `~/.cache`. The host had no
-  `gstreamer1.0-libav`, so the packaging note listed `libgstlibav.so` and
-  bundling of libav (H.264/AAC in an AppImage) was not exercised. A real
-  Windows NSIS/MSI build with the tools installed has not been run yet.
+- Linux installers, exercised in WSL:
+  - Ubuntu 24.04 (Bun 1.5.0): `bun scripts/installers.ts --target=linux
+    --format=deb,appimage --skip-build --arch=x64 --install-tools` downloaded
+    `appimagetool` into `~/.local/bin`, built `dist/hollow_0.1.0_amd64.deb`
+    (`dpkg-deb --info` confirmed the `Depends`/`Recommends` lines and
+    `--contents` the payload) and `dist/HollowDemo-0.1.0-x64.AppImage`. On
+    that host the AppImage bundled 31 plugins, 29 libraries and the scanner
+    (16.8 MB, AppDir 18 MB); the media harness passed all 10 parts when run
+    through `APPIMAGE_EXTRACT_AND_RUN=1` with all `GST_*` variables unset, and
+    `LD_DEBUG=libs` showed `libgstreamer-1.0`, `libgstapp-1.0`,
+    `libpulsecommon` and `libvpx` plus every plugin loading from the extracted
+    `usr/lib/hollow-gstreamer/` folder with no `libgst*` loaded from outside
+    the bundle; the registry was created in `~/.cache`. That host had no
+    `gstreamer1.0-libav`, so the packaging note listed `libgstlibav.so`.
+  - Ubuntu 20.04 on the DrvFs `/mnt/c` drive, without `--install-tools`, from
+    a throwaway app folder on `/mnt/c` with a stub executable: `bun
+    scripts/installers.ts --target=linux --format=deb,appimage --skip-build
+    --arch=x64` automatically downloaded `appimagetool` into the Ubuntu 20.04
+    `~/.local/bin`, detected the 0777 control folder and built the `.deb` from
+    a temp copy (control showed the `Depends`/`Recommends` lines; the temp
+    folder was removed afterwards), bundled GStreamer (33 plugins, 105 libraries,
+    122.0 MB; this host has `gstreamer1.0-libav`) and built a 52.9 MB AppImage,
+    exit 0. The stub executable was not run, so media playback from that
+    AppImage was not re-exercised here (see Ubuntu 24.04 above). A real Windows
+    NSIS/MSI build with the tools installed has not been run yet.
 - Crash log: three throwaway apps (error thrown while modules load, error
   thrown in a timer, rejected promise) built with `bun run build` each exited 1
   and wrote `$XDG_STATE_HOME/hollow/logs/<App>.log` with timestamp, platform,

@@ -18,10 +18,15 @@
  *   --arch=x64|arm64           Default: the current architecture.
  *   --skip-build               Package an existing dist/ executable instead of
  *                              rebuilding it with scripts/build.ts.
- *   --install-tools            Automatically install missing external tools
- *                              (NSIS, WiX v4 + .NET SDK, dpkg-deb, appimagetool)
- *                              through winget/choco/scoop, apt/dnf/pacman/zypper,
+ *   --no-install-tools         Do not install missing external tools. By
+ *                              default missing tools (NSIS, WiX v4 + .NET SDK,
+ *                              dpkg-deb, appimagetool) are installed through
+ *                              winget/choco/scoop, apt/dnf/pacman/zypper,
  *                              dotnet tool or a GitHub download.
+ *                              HOLLOW_NO_INSTALL_TOOLS=1 does the same.
+ *   --install-tools            Accepted for compatibility; also accepts the
+ *                              WiX v6+ Open Source Maintenance Fee EULA on
+ *                              your behalf.
  *   --app-root=<dir>           App folder to package (default: current dir).
  *   --name=<name> --version=<v> Override package.json "hollow" metadata.
  *   --help, -h                 Show this help.
@@ -35,14 +40,17 @@
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { deflateSync } from "node:zlib";
 
@@ -59,11 +67,15 @@ With --skip-build an existing dist/<Name>[.exe] is packaged as-is.
                               "all" (default) or a comma-separated list
   --arch=x64|arm64            Target architecture (default: current machine)
   --skip-build                Do not run "hollow build" first
-  --install-tools             Install missing makensis / wix / dpkg-deb / appimagetool
-                              automatically (winget/choco/scoop, apt/dnf/pacman/zypper,
-                              dotnet tool, or a GitHub download for appimagetool).
-                              Also accepts the WiX v6+ Open Source Maintenance Fee
-                              EULA ("wix eula accept wix7") on your behalf.
+  --no-install-tools          Do not install missing makensis / wix / dpkg-deb /
+                              appimagetool (otherwise they are installed
+                              automatically via winget/choco/scoop,
+                              apt/dnf/pacman/zypper, dotnet tool, or a GitHub
+                              download for appimagetool). HOLLOW_NO_INSTALL_TOOLS=1
+                              also disables automatic installation.
+  --install-tools             Accepted for compatibility; also accepts the WiX v6+
+                              Open Source Maintenance Fee EULA ("wix eula accept
+                              wix7") on your behalf.
   --app-root=<dir>            App folder to package (default: current directory)
   --name=<name>               Executable / package base name override
   --version=<version>         Version override (package.json "hollow".version)
@@ -76,7 +88,10 @@ Linux:   stages a .deb tree and <Name>.AppDir and runs dpkg-deb / appimagetool.
          bundles the GStreamer runtime, plugins and their codec libraries when
          the packaging host has them (AppRun points GStreamer at the bundle).
 Definitions are kept under build/installers/ when a tool is missing; the exact
-install commands for each missing tool are printed at the end of the run.`;
+install commands for each missing tool are printed at the end of the run.
+With --no-install-tools the definitions are staged without trying to install
+the tools. On drives whose directory permissions are too open for dpkg-deb
+(such as WSL's /mnt/c), the .deb is built from a temporary copy.`;
 
 class PackageError extends Error {}
 
@@ -282,7 +297,7 @@ async function installAppImageTool(): Promise<boolean> {
   }
 }
 
-async function autoInstallTool(tool: string): Promise<boolean> {
+async function autoInstallTool(tool: string, acceptEula = false): Promise<boolean> {
   if (findTool(tool)) return true;
   console.log(`  ${tool}: installing ${toolLabel(tool)} automatically...`);
   if (tool === "makensis") {
@@ -309,7 +324,8 @@ async function autoInstallTool(tool: string): Promise<boolean> {
     }
     const wix = findTool("wix");
     if (!wix) return false;
-    acceptWixEula(wix);
+    // Accepting the WiX EULA on the user's behalf requires the explicit --install-tools flag.
+    if (acceptEula) acceptWixEula(wix);
     return true;
   }
   return false;
@@ -338,14 +354,18 @@ function acceptWixEula(wix: string): boolean {
   return true;
 }
 
-function printInstallAdvice(tools: string[]): void {
+function printInstallAdvice(tools: string[], autoInstallAttempted: boolean): void {
   if (!tools.length) return;
   console.log("  To install the missing tools:");
   for (const tool of tools) {
     console.log(`    ${toolLabel(tool)}:`);
     for (const step of toolInstallSteps(tool)) console.log(`      ${step}`);
   }
-  console.log(`  Or re-run the same command with --install-tools to let Hollow install them automatically.`);
+  console.log(
+    autoInstallAttempted
+      ? "  Automatic installation did not succeed for the tools above; install them manually, then re-run the same command."
+      : "  Or re-run the same command without --no-install-tools to let Hollow install them automatically.",
+  );
 }
 
 function toolForFormat(format: string): string {
@@ -1222,6 +1242,43 @@ function bundleGStreamerForAppImage(
   return { plugins, libs: libs.size, bytes, skipped, missingPlugins };
 }
 
+/** dpkg-deb insists the DEBIAN control folder is 0755..0775; DrvFs/NTFS shows 0777. */
+function debControlPermissionsOk(stage: string): boolean {
+  try {
+    const mode = statSync(join(stage, "DEBIAN")).mode & 0o777;
+    return (mode & 0o755) === 0o755 && (mode & 0o002) === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Copies a staged .deb tree to a temp folder with dpkg-deb-safe permissions. */
+function copyDebStageForBuild(stage: string): string | null {
+  try {
+    const tempRoot = mkdtempSync(join(tmpdir(), "hollow-deb-"));
+    const copy = join(tempRoot, basename(stage));
+    cpSync(stage, copy, { recursive: true });
+    const binDir = join(copy, "usr", "bin") + sep;
+    const fix = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          chmodSync(full, 0o755);
+          fix(full);
+        } else if (entry.isFile()) {
+          chmodSync(full, full.startsWith(binDir) ? 0o755 : 0o644);
+        }
+      }
+    };
+    fix(copy);
+    chmodSync(copy, 0o755);
+    return copy;
+  } catch (error) {
+    console.warn(`  deb:  could not copy the staging tree to a temporary folder (${error instanceof Error ? error.message : String(error)}); building in place`);
+    return null;
+  }
+}
+
 function buildDeb(info: AppInfo, exePath: string, workDir: string, outDir: string, arch: "x64" | "arm64"): string | null {
   const archName = linuxArch(arch);
   const version = debVersion(info.version);
@@ -1271,7 +1328,25 @@ function buildDeb(info: AppInfo, exePath: string, workDir: string, outDir: strin
     console.log(`        dpkg-deb --build --root-owner-group "${stage}" "${outFile}"`);
     return null;
   }
-  const code = runTool([dpkgDeb, "--build", "--root-owner-group", stage, outFile], { cwd: workDir });
+  let buildStage = stage;
+  let buildOut = outFile;
+  let tempRoot: string | null = null;
+  if (!debControlPermissionsOk(stage)) {
+    const tempStage = copyDebStageForBuild(stage);
+    if (tempStage) {
+      tempRoot = dirname(tempStage);
+      buildStage = tempStage;
+      buildOut = join(tempRoot, "out.deb");
+      console.log("  deb:  build folder has open directory permissions (e.g. a Windows drive); building from a temporary copy");
+    }
+  }
+  let code = 1;
+  try {
+    code = runTool([dpkgDeb, "--build", "--root-owner-group", buildStage, buildOut], { cwd: workDir });
+    if (code === 0 && buildOut !== outFile && existsSync(buildOut)) copyFileSync(buildOut, outFile);
+  } finally {
+    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
+  }
   if (code !== 0 || !existsSync(outFile)) {
     console.warn(`  deb:  dpkg-deb failed (exit ${code}); tree kept at ${rel(info.root, stage)}`);
     return null;
@@ -1401,7 +1476,10 @@ export async function runInstallers(argv: string[], cwd: string = process.cwd())
     }
 
     const skipBuild = flag(argv, "skip-build");
-    const installTools = flag(argv, "install-tools");
+    // Missing tools are installed automatically unless explicitly disabled.
+    // --install-tools still works and additionally accepts the WiX EULA.
+    const explicitInstallTools = flag(argv, "install-tools");
+    const installTools = !flag(argv, "no-install-tools") && process.env.HOLLOW_NO_INSTALL_TOOLS !== "1";
     const workDir = join(root, "build", "installers");
     mkdirSync(info.distDir, { recursive: true });
     const formatsFor = (target: Target): string[] =>
@@ -1415,18 +1493,18 @@ export async function runInstallers(argv: string[], cwd: string = process.cwd())
     if (installTools) {
       for (const tool of neededTools) {
         if (findTool(tool)) continue;
-        const ok = await autoInstallTool(tool);
+        const ok = await autoInstallTool(tool, explicitInstallTools);
         console.log(ok ? `  ${tool}: installed` : `  ${tool}: automatic install did not succeed; see the manual steps below.`);
       }
     } else {
       const missingTools = neededTools.filter((tool) => !findTool(tool));
       if (missingTools.length) {
         console.log(
-          `  missing tools: ${missingTools.map(toolLabel).join(", ")} — pass --install-tools to install them automatically, or see the manual steps at the end.`,
+          `  missing tools: ${missingTools.map(toolLabel).join(", ")} — automatic install is disabled (--no-install-tools); see the manual steps at the end.`,
         );
       }
     }
-    if (installTools && neededTools.includes("wix")) {
+    if (explicitInstallTools && neededTools.includes("wix")) {
       const wix = findTool("wix");
       if (wix) acceptWixEula(wix);
     }
@@ -1443,7 +1521,7 @@ export async function runInstallers(argv: string[], cwd: string = process.cwd())
         if (target === "win32" && format === "nsis") {
           result = buildNsis(info, exePath, workDir, info.distDir);
         } else if (target === "win32" && format === "msi") {
-          result = buildMsi(info, exePath, workDir, info.distDir, arch, installTools);
+          result = buildMsi(info, exePath, workDir, info.distDir, arch, explicitInstallTools);
         } else if (target === "linux" && format === "deb") {
           result = buildDeb(info, exePath, workDir, info.distDir, arch);
         } else if (target === "linux" && format === "appimage") {
@@ -1468,7 +1546,7 @@ export async function runInstallers(argv: string[], cwd: string = process.cwd())
           .map((entry) => entry.failed ? `${entry.format} failed (see the ${entry.detail} message above)` : `${entry.format} needs ${entry.detail}`)
           .join("; "),
       );
-      printInstallAdvice([...new Set(missing.filter((entry) => !entry.failed).map((entry) => entry.detail))]);
+      printInstallAdvice([...new Set(missing.filter((entry) => !entry.failed).map((entry) => entry.detail))], installTools);
       return 1;
     }
     return 0;
