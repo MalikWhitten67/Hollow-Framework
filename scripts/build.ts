@@ -301,14 +301,31 @@ function linuxArchName(arch: string): string {
   fail([`Hollow: unsupported Linux architecture "${arch}" (x64 and arm64 are supported).`]);
 }
 
-/** X11 + Cairo flags via pkg-config, falling back to plain -l flags. */
-function linuxLibraries(): string[] {
+interface LinuxBuildFlags {
+  cflags: string[];
+  libs: string[];
+  /** True when gtk+-3.0 is available, enabling native dialogs and notifications. */
+  gtk: boolean;
+}
+
+/** X11 + Cairo flags via pkg-config, plus optional GTK 3 + GIO for native dialogs and notifications. */
+function linuxBuildFlags(): LinuxBuildFlags {
+  const split = (out: string) => out.split(/\s+/).filter(Boolean);
   const cflags = run(["pkg-config", "--cflags", "x11", "cairo"], { capture: true });
   const libs = run(["pkg-config", "--libs", "x11", "cairo"], { capture: true });
-  if (cflags.code === 0 && libs.code === 0) {
-    return [...cflags.out.split(/\s+/).filter(Boolean), ...libs.out.split(/\s+/).filter(Boolean)];
+  const flags: LinuxBuildFlags =
+    cflags.code === 0 && libs.code === 0
+      ? { cflags: split(cflags.out), libs: split(libs.out), gtk: false }
+      : { cflags: [], libs: ["-lX11", "-lcairo"], gtk: false };
+
+  const gtkCflags = run(["pkg-config", "--cflags", "gtk+-3.0"], { capture: true });
+  const gtkLibs = run(["pkg-config", "--libs", "gtk+-3.0"], { capture: true });
+  if (gtkCflags.code === 0 && gtkLibs.code === 0) {
+    flags.gtk = true;
+    flags.cflags = ["-DHOLLOW_HAVE_GTK3", ...flags.cflags, ...split(gtkCflags.out)];
+    flags.libs = [...flags.libs, ...split(gtkLibs.out)];
   }
-  return ["-lX11", "-lcairo"];
+  return flags;
 }
 
 function nativeLibName(target: DesktopTarget, arch: string): string {
@@ -375,12 +392,18 @@ function buildNativeLibrary(target: DesktopTarget, arch: string): string {
     if (!cc) {
       fail([
         "Hollow: no C compiler found for Linux.",
-        "  Install gcc and the X11/Cairo development headers:",
-        "    Debian/Ubuntu: sudo apt install build-essential libx11-dev libcairo2-dev pkg-config",
-        "    Fedora:        sudo dnf install gcc libX11-devel cairo-devel pkgconf-pkg-config",
-        "    Arch:          sudo pacman -S gcc libx11 cairo pkgconf",
+        "  Install gcc and the X11/Cairo/GTK 3 development headers:",
+        "    Debian/Ubuntu: sudo apt install build-essential libx11-dev libcairo2-dev libgtk-3-dev pkg-config",
+        "    Fedora:        sudo dnf install gcc libX11-devel cairo-devel gtk3-devel pkgconf-pkg-config",
+        "    Arch:          sudo pacman -S gcc libx11 cairo gtk3 pkgconf",
         "  Then run: bun run build",
       ]);
+    }
+
+    const linuxFlags = linuxBuildFlags();
+    if (!linuxFlags.gtk) {
+      console.log("  note: gtk+-3.0 not found via pkg-config; Linux file dialogs and notifications are disabled.");
+      console.log("        Install libgtk-3-dev (Debian/Ubuntu) or gtk3-devel (Fedora) to enable them.");
     }
 
     output = join(outDir, nativeLibName("linux", arch));
@@ -396,10 +419,11 @@ function buildNativeLibrary(target: DesktopTarget, arch: string): string {
       "-Wno-unused-function",
       "-Wno-sign-compare",
       "-Wno-deprecated-declarations",
+      ...linuxFlags.cflags,
       join(frameworkRoot, "Core", "linux", "linux.c"),
       "-o",
       output,
-      ...linuxLibraries(),
+      ...linuxFlags.libs,
       "-lm",
     ];
   }
@@ -410,8 +434,8 @@ function buildNativeLibrary(target: DesktopTarget, arch: string): string {
       target === "linux"
         ? [
             "Hollow: Linux build failed (see the compiler output above).",
-            "  Missing X11/Xlib.h or cairo/cairo.h means the dev packages are not installed:",
-            "    sudo apt install build-essential libx11-dev libcairo2-dev pkg-config",
+            "  Missing X11/Xlib.h, cairo/cairo.h or gtk/gtk.h means the dev packages are not installed:",
+            "    sudo apt install build-essential libx11-dev libcairo2-dev libgtk-3-dev pkg-config",
           ]
         : [
             "Hollow: Windows build failed (see the compiler output above).",

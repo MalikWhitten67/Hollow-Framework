@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setHollowHost, type HollowNative } from "../runtime/host";
+import { pickNativeFolder } from "../runtime/native";
 import {
   hideTrayIcon,
   onTrayEvent,
@@ -17,6 +18,7 @@ type Call = { name: string; args: unknown[] };
 
 let calls: Call[] = [];
 let results = {
+  folder: null as string | null,
   open: null as string | null,
   save: null as string | null,
   notify: 0,
@@ -29,6 +31,10 @@ function createNativeStub(): HollowNative {
     calls.push({ name, args });
   };
   return {
+    hollow_pick_folder: () => {
+      record("hollow_pick_folder", []);
+      return results.folder;
+    },
     hollow_open_file_dialog: (title: string, filters: string) => {
       record("hollow_open_file_dialog", [title, filters]);
       return results.open;
@@ -72,7 +78,7 @@ function trayNative(events: number[]): HollowNative {
 
 beforeEach(() => {
   calls = [];
-  results = { open: null, save: null, notify: 0, trayShow: 0 };
+  results = { folder: null, open: null, save: null, notify: 0, trayShow: 0 };
   unsubs = [];
   installHost();
 });
@@ -133,10 +139,46 @@ describe("native file dialogs", () => {
     });
   });
 
-  test("dialogs throw on non-Windows platforms without touching the native library", async () => {
+  test("dialogs throw on unsupported platforms without touching the native library", async () => {
+    installHost("android");
+    await expect(openFileDialog()).rejects.toThrow("Windows and Linux only");
+    await expect(saveFileDialog()).rejects.toThrow("Windows and Linux only");
+    expect(calls).toEqual([]);
+  });
+
+  test("Linux forwards dialogs to the native GTK backend", async () => {
     installHost("linux");
-    await expect(openFileDialog()).rejects.toThrow("Windows only");
-    await expect(saveFileDialog()).rejects.toThrow("Windows only");
+    results.open = "/home/me/photo.png";
+    expect(await openFileDialog({
+      title: "Open image",
+      filters: [{ name: "Images", extensions: ["png"] }],
+    })).toBe("/home/me/photo.png");
+    results.save = "/home/me/report.pdf";
+    expect(await saveFileDialog({
+      title: "Save report",
+      defaultName: "report.pdf",
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
+    })).toBe("/home/me/report.pdf");
+    results.open = null;
+    expect(await openFileDialog()).toBeNull();
+    expect(calls).toEqual([
+      { name: "hollow_open_file_dialog", args: ["Open image", "Images|*.png"] },
+      { name: "hollow_save_file_dialog", args: ["Save report", "report.pdf", "PDF|*.pdf"] },
+      { name: "hollow_open_file_dialog", args: ["", ""] },
+    ]);
+  });
+});
+
+describe("native folder picker", () => {
+  test("forwards on Linux and throws on unsupported platforms", async () => {
+    installHost("linux");
+    results.folder = "/home/me/project";
+    expect(await pickNativeFolder()).toBe("/home/me/project");
+    expect(calls).toEqual([{ name: "hollow_pick_folder", args: [] }]);
+
+    calls = [];
+    installHost("freebsd");
+    await expect(pickNativeFolder()).rejects.toThrow("Windows, Linux and Android");
     expect(calls).toEqual([]);
   });
 });
@@ -168,7 +210,21 @@ describe("notifications and system tray", () => {
     ]);
   });
 
-  test("notifications and tray degrade to false on non-Windows platforms", async () => {
+  test("Linux notifications use the native backend while the tray stays unavailable", async () => {
+    installHost("linux");
+    results.notify = 1;
+    expect(await showNotification("Build finished", "All tasks passed")).toBe(true);
+    results.notify = 0;
+    expect(await showNotification("Quiet")).toBe(false);
+    expect(await showTrayIcon({ tooltip: "Hollow" })).toBe(false);
+    await hideTrayIcon();
+    expect(calls).toEqual([
+      { name: "hollow_notify", args: ["Build finished", "All tasks passed"] },
+      { name: "hollow_notify", args: ["Quiet", ""] },
+    ]);
+  });
+
+  test("notifications and tray degrade to false on unsupported platforms", async () => {
     installHost("android");
     expect(await showNotification("Hi", "There")).toBe(false);
     expect(await showTrayIcon({ tooltip: "Hollow" })).toBe(false);

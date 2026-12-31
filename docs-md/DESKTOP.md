@@ -6,7 +6,7 @@ loaded through Bun FFI from one native library per OS:
 | OS | Backend | Output of `bun run build` | Graphics |
 | --- | --- | --- | --- |
 | Windows | `Core/win32/windows.c` | `dist/HollowDemo.exe` (embeds `Core/build/hollow.dll`) | Win32 GDI / GDI+ |
-| Linux | `Core/linux/linux.c` | `dist/HollowDemo` (embeds `Core/build/libhollow-linux-<arch>.so`) | X11 + Cairo |
+| Linux | `Core/linux/linux.c` | `dist/HollowDemo` (embeds `Core/build/libhollow-linux-<arch>.so`) | X11 + Cairo (optional GTK 3 + GIO) |
 
 Both backends `#include` the shared `Core/common/hollow_core.c` (commands,
 input queues, DPI, box-shadow command) and `Core/common/hollow_css.c` (CSS), and
@@ -28,16 +28,20 @@ variable, `gcc` on PATH, then
 `C:\msys64\ucrt64\bin\gcc.exe`, `C:\mingw64\bin\gcc.exe`,
 `C:\TDM-GCC-64\bin\gcc.exe`.
 
-**Linux** — a C compiler plus the X11 and Cairo development headers:
+**Linux** — a C compiler plus the X11, Cairo and GTK 3 development headers:
 
 ```sh
 # Debian / Ubuntu
-sudo apt install build-essential libx11-dev libcairo2-dev pkg-config
+sudo apt install build-essential libx11-dev libcairo2-dev libgtk-3-dev pkg-config
 # Fedora
-sudo dnf install gcc libX11-devel cairo-devel pkgconf-pkg-config
+sudo dnf install gcc libX11-devel cairo-devel gtk3-devel pkgconf-pkg-config
 # Arch
-sudo pacman -S gcc libx11 cairo pkgconf
+sudo pacman -S gcc libx11 cairo gtk3 pkgconf
 ```
+
+GTK 3 + GIO are detected with `pkg-config gtk+-3.0`. Without them the Linux
+backend still builds and paints, but file dialogs and notifications are
+compiled as stubs that report unavailable.
 
 ## 2. Build and run
 
@@ -309,15 +313,19 @@ and `msvcrt` (GDI+ is loaded dynamically by `windows.c`).
 Linux:
 
 ```sh
-gcc -shared -fPIC -O2 -std=gnu11 -Wall -Wextra ... Core/linux/linux.c \
+gcc -shared -fPIC -O2 -std=gnu11 -Wall -Wextra -DHOLLOW_HAVE_GTK3 \
+  $(pkg-config --cflags x11 cairo gtk+-3.0) ... Core/linux/linux.c \
   -o Core/build/libhollow-linux-x86_64.so \
-  $(pkg-config --cflags --libs x11 cairo) -lm
+  $(pkg-config --libs x11 cairo gtk+-3.0) -lm
 ```
 
 The X11/Cairo flags come from `pkg-config --cflags x11 cairo` and
 `pkg-config --libs x11 cairo`; if pkg-config is not installed the script falls
-back to `-lX11 -lcairo`. On arm64 Linux the output name is
-`libhollow-linux-aarch64.so`.
+back to `-lX11 -lcairo`. When `pkg-config --cflags gtk+-3.0` and
+`--libs gtk+-3.0` succeed, the build adds `-DHOLLOW_HAVE_GTK3` and the GTK 3
+flags (which also pull in GIO/GLib); otherwise those parts compile as stubs and
+`bun run build` prints a note about installing `libgtk-3-dev` / `gtk3-devel`.
+On arm64 Linux the output name is `libhollow-linux-aarch64.so`.
 
 ## 3. What each backend supports
 
@@ -329,10 +337,10 @@ back to `-lX11 -lcairo`. On arm64 Linux the output name is
 | Keyboard: keydown/keyup, modifiers, auto-repeat | Yes (Win32 virtual-key codes) | Yes — X11 keys are translated to the same virtual-key codes |
 | Text input: letters, digits, punctuation, Unicode | Yes | Yes — XIM + `Xutf8LookupString`, falling back to `XLookupString` without an input method |
 | Clipboard | System clipboard | X11 `CLIPBOARD` selection (UTF-8); the app serves its copied text while its event loop runs |
-| Folder picker | Native Windows `IFileOpenDialog` (folder mode) | The first of `zenity`, `kdialog`, `yad`, `matedialog`, `qarma` found on `PATH`; returns 0 if none is installed or the dialog is cancelled |
-| Open / save file dialogs | `IFileOpenDialog` / `IFileSaveDialog` with title, default name and typed filters | Stub: returns 0 / `null` (unsupported) |
-| Notifications | `Shell_NotifyIconW` balloon / system toast | Stub: returns 0 (unsupported) |
-| System tray | `Shell_NotifyIconW` icon with click, right-click, double-click and notification-click events | Stub: no icon, no events |
+| Folder picker | Native Windows `IFileOpenDialog` (folder mode) | Native GTK 3 `GtkFileChooserDialog` in folder mode (`gtk_file_chooser_select_folder`); returns 0 when GTK 3 is unavailable, there is no display, or the dialog is cancelled |
+| Open / save file dialogs | `IFileOpenDialog` / `IFileSaveDialog` with title, default name and typed filters | Native GTK 3 `GtkFileChooserDialog` with title, default name (save), overwrite confirmation and typed filters; returns 0 / `null` when GTK 3 is unavailable, there is no display, or the dialog is cancelled |
+| Notifications | `Shell_NotifyIconW` balloon / system toast | `org.freedesktop.Notifications.Notify` on the D-Bus session bus; returns 0 without a session bus or notification service |
+| System tray | `Shell_NotifyIconW` icon with click, right-click, double-click and notification-click events | Stub: no icon, no events (Windows-only) |
 | Refresh rate | Detected per display | 60 Hz fallback |
 | Drawing | GDI / GDI+, dirty-rect invalidation | Cairo double buffer, one `XPutImage` blit per poll tick |
 
@@ -340,7 +348,7 @@ Text controls (`TextInput`, `TextArea`) work on both desktops, including
 selection, undo/redo, word navigation and the clipboard shortcuts
 (`Ctrl+C` / `Ctrl+V` / `Ctrl+X`).
 
-Notes on the Linux clipboard and folder picker:
+Notes on the Linux clipboard, dialogs and notifications:
 
 - X11 has no clipboard storage: the app that copied keeps the text and answers
   requests from other apps. Hollow keeps copied text in memory and answers
@@ -352,10 +360,25 @@ Notes on the Linux clipboard and folder picker:
 - Pasting into Hollow asks the current owner for `UTF8_STRING` (falling back to
   `STRING`, converted from Latin-1) and waits up to one second for the reply;
   input events that arrive meanwhile are put back in the queue.
-- The folder picker runs the helper with `fork`/`exec` (no shell). There is no
-  built-in dialog: install one, e.g. `sudo apt install zenity` (GNOME) or
-  `kdialog` (KDE). Without a helper, or if the user cancels, `hollow_pick_folder`
-  returns 0.
+- Open, save and folder dialogs are native GTK 3 windows
+  (`gtk_file_chooser_dialog_new` + `gtk_dialog_run`), with no `zenity`,
+  `kdialog`, `yad`, `matedialog` or `qarma` helper binaries. GTK is initialised
+  lazily once with `gtk_init_check`; if there is no display the functions return
+  0 (and clear the path buffer) immediately. The dialog is modal, blocks the
+  calling JS frame until a choice or cancel, and is attached as an X11 transient
+  for the Hollow window when both are X11 windows.
+- Dialog filters use the same `"Label|*.ext;*.ext|Label2|*.*"` ABI string as
+  Windows. Each pair becomes a `GtkFileFilter`; `*.*` is mapped to `*`, empty
+  or invalid filters fall back to an `All files` filter, and save dialogs set
+  the default file name with `gtk_file_chooser_set_current_name` plus overwrite
+  confirmation.
+- Notifications call `org.freedesktop.Notifications.Notify` on the D-Bus session
+  bus through GIO (`g_bus_get_sync` + `g_dbus_connection_call_sync`, app name
+  `Hollow`, replaces id 0, no icon/actions/hints, default timeout). A
+  notification daemon must be running: a missing session bus or service, or any
+  D-Bus error, makes `hollow_notify` return 0. The five-second D-Bus timeout
+  bounds the wait.
+- The system tray is not implemented on Linux; its symbols remain stubs.
 - The refresh rate is still a fixed 60 Hz and the DPI scale a fixed 1.0 on
   Linux.
 
@@ -385,8 +408,9 @@ Notes on the Windows file dialogs, notifications and tray:
 - Tray and notification icons are removed in `WM_DESTROY`, so closing the
   window cleans them up. The Windows build links `-lole32` and `-luuid` for
   the COM dialog GUIDs/interfaces.
-- Linux and Android export the six new symbols as stubs that return 0/none, so
-  cross-platform apps should check the host platform first.
+- Android exports the dialog, folder-picker, notification and tray symbols as
+  stubs that return 0/none; Linux exports them as stubs too when built without
+  GTK 3. Cross-platform apps should check the host platform first.
 
 ### Runtime features on desktop (shared runtime, not backend-specific)
 
@@ -564,20 +588,27 @@ Notes on the Windows file dialogs, notifications and tray:
 
 - `Hollow: no C compiler found...` — install MinGW-w64 (Windows) or gcc
   (Linux), or set `CC` to the full path of the compiler.
-- `X11/Xlib.h: No such file or directory` or `cairo/cairo.h: No such file or
-  directory` — install the development packages listed above.
+- `X11/Xlib.h: No such file or directory`, `cairo/cairo.h: No such file or
+  directory` or `gtk/gtk.h: No such file or directory` — install the development
+  packages listed above. A build note saying `gtk+-3.0 not found` means the
+  X11/Cairo backend still works, but Linux dialogs and notifications are stubs
+  until `libgtk-3-dev` (Debian/Ubuntu) or `gtk3-devel` (Fedora) is installed.
 - `Could not locate Hollow native library ...` — run `bun run build` from the
   repository root, or point `HOLLOW_LIB` at the built library.
 - `Hollow: cannot open X display` — the Linux backend needs an X11 display
   (Xorg, XWayland, or `xvfb-run`). A pure Wayland session with XWayland disabled
   is not supported.
-- The folder picker does nothing on Linux — no dialog helper is installed.
-  Install `zenity` (GNOME) or `kdialog` (KDE), or any of `yad`, `matedialog`,
-  `qarma`.
-- `openFileDialog` / `saveFileDialog` throw on Linux and Android, and
-  `showNotification` / `showTrayIcon` resolve `false`: those features are
-  Windows-only for now. A tray icon or notification can also be silently
-  suppressed by Windows Focus Assist or notification settings.
+- Linux dialogs or notifications do nothing — check that the backend was built
+  with GTK 3 (`pkg-config --exists gtk+-3.0`), that an X11 or Wayland display is
+  available, and for notifications that a notification daemon owns
+  `org.freedesktop.Notifications` on the D-Bus session bus
+  (`busctl --user status org.freedesktop.Notifications`). Dialogs require the
+  GTK 3 runtime library at run time; the system tray remains Windows-only, so
+  `showTrayIcon` resolves `false` on Linux.
+- `openFileDialog` / `saveFileDialog` / `pickNativeFolder` throw on Android and
+  unknown hosts, and `showNotification` / `showTrayIcon` resolve `false`: those
+  platforms have no implementation. A tray icon or Windows notification can also
+  be silently suppressed by Windows Focus Assist or notification settings.
 - Windows build errors mentioning assembler or formats — make sure `gcc` is a
   native MinGW-w64 GCC (not a Cygwin or MSVC wrapper).
 - The window turns red with `Hollow runtime error` — a component, effect or
@@ -610,15 +641,32 @@ Verified in the Linux workspace:
   window); with `--console` it is `3` (console).
 - `bun run build:android` generates `build/android/` and bundles the app for
   QuickJS (92 KB, no `bun:ffi` references); the APK step needs Gradle.
-- Linux clipboard and folder picker, exercised through a small `dlopen` harness
-  under `xvfb-run`: copying `Hello, 世界 ✓ clip` in-process returns the required
-  size 23 from the `(NULL, 0)` probe, fills the buffer on the second call,
-  reports 23 for a 4-byte buffer without writing to it, and is served intact to
-  `xclip -o -selection clipboard` while `hollow_poll_events` runs; text set by
-  `xclip` (including `✓`) is read back as UTF-8; the folder picker returns the
-  helper's path (a stub `zenity` was used in the test harness) and returns 0
-  when the helper exits 1, is missing, or the buffer is too small. Not tested
-  against a real `zenity`/`kdialog` dialog or a real clipboard manager.
+- Linux clipboard, dialogs and notifications in WSL (Ubuntu 24.04, GTK 3.24,
+  X11 1.8, Cairo 1.18): `Core/linux/linux.c` compiles clean with
+  `-Wall -Wextra` both with GTK 3 (`-DHOLLOW_HAVE_GTK3`) and without it, and
+  both builds export all 83 ABI symbols (95 `hollow_*` exports including internal
+  helpers). Clipboard: copying `Hello, 世界 ✓ clip` in-process returns the
+  required size 23 from the `(NULL, 0)` probe, fills the buffer on the second
+  call, reports 23 for a 4-byte buffer without writing to it, and is served
+  intact to `xclip -o -selection clipboard` while `hollow_poll_events` runs;
+  text set by `xclip` (including `✓`) is read back as UTF-8.
+- Linux notifications, exercised through a `dlopen` harness: against a mock
+  `org.freedesktop.Notifications` service on a private session bus, three
+  notifications (plain ASCII, empty body, `Unicode ✓ café`) arrived with app
+  name `Hollow`, replaces id 0, timeout -1 and the expected summary/body, and
+  `hollow_notify` returned 1 each time; with no service on the bus, no session
+  bus, or the non-GTK build it returned 0. Empty title/body is delivered.
+- Linux GTK dialogs, exercised through the same harness under WSLg with
+  `GDK_BACKEND=x11` and a small XTest key-injection helper: open, save and
+  folder dialogs each closed on Escape with return 0 and a cleared path buffer;
+  the save dialog accepted its default name on Return and returned
+  `/mnt/c/.../hollow-dialog-test.txt`; the open dialog navigated to
+  `/home/malik/hollow-test/sample.txt` (Ctrl+L + path + Return) and returned
+  that path. Without a display (`DISPLAY=:999`, no Wayland socket, no
+  `XDG_RUNTIME_DIR`) all three return 0 promptly. The non-GTK build returns 0
+  for open/save/folder and clears the buffer, including a 2-byte buffer. Not yet
+  exercised on a bare-metal GNOME/KDE Wayland desktop or with a real desktop
+  notification daemon; Windows tray/notification behavior is unchanged.
 - Crash log: three throwaway apps (error thrown while modules load, error
   thrown in a timer, rejected promise) built with `bun run build` each exited 1
   and wrote `$XDG_STATE_HOME/hollow/logs/<App>.log` with timestamp, platform,

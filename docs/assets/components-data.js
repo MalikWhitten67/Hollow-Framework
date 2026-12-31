@@ -2083,13 +2083,13 @@ function Prefs() {
     name: "Platform dialogs, notifications & tray",
     kind: "function",
     category: "utilities",
-    summary: "Native-feeling Windows integrations: open/save file dialogs, taskbar notifications and a system tray icon.",
+    summary: "Native-feeling desktop integrations: open/save file and folder dialogs and system notifications on Windows and Linux (GTK 3 + D-Bus), plus a Windows-only system tray icon.",
     imports: ["openFileDialog", "saveFileDialog", "serializeFileDialogFilters", "showNotification", "showTrayIcon", "hideTrayIcon", "onTrayEvent"],
     props: [
       { name: "openFileDialog(options?)", type: "Promise<string | null>", default: "-", description: "opens { title?, filters?: { name, extensions[] }[] }. Resolves with the chosen path or null." },
       { name: "saveFileDialog(options?)", type: "Promise<string | null>", default: "-", description: "Same options plus defaultName. Resolves with the target path or null." },
       { name: "serializeFileDialogFilters(filters)", type: "string", default: "-", description: "Converts filters to the Label|*.ext;*.ext|... form if you need to pass them through." },
-      { name: "showNotification(title, body?)", type: "Promise<boolean>", default: "-", description: "Shows a taskbar balloon notification." },
+      { name: "showNotification(title, body?)", type: "Promise<boolean>", default: "-", description: "Shows a system notification (Windows balloon/toast or Linux D-Bus notification)." },
       { name: "showTrayIcon(options?)", type: "Promise<boolean>", default: "-", description: "{ tooltip?, icon? } shows a tray icon; hideTrayIcon() removes it." },
       { name: "onTrayEvent(listener)", type: "() => void", default: "-", description: "Subscribes to click, right-click, double-click and notification-click; returns an unsubscribe." },
     ],
@@ -2122,7 +2122,8 @@ useEffect(() => {
   <div class="pv-row"><span class="pv-btn outline sm">Open file</span><span class="pv-btn outline sm">Save file</span><span class="pv-badge outline">Tray icon on</span></div>
 </div>`,
     notes: [
-      "On non-Windows Bun hosts the dialogs reject, notifications and tray resolve <code>false</code>, and <code>onTrayEvent</code> is a no-op — guard or ignore the return values so the app still runs.",
+      "Windows and Linux implement the dialogs and notifications. Linux uses native GTK 3 file chooser windows (built when <code>pkg-config gtk+-3.0</code> is available) and calls the freedesktop.org notification service on the D-Bus session bus; without GTK 3, Linux dialogs report unavailable and notifications resolve <code>false</code>.",
+      "The system tray is Windows-only: on other hosts, including Linux and Android, <code>showTrayIcon</code> resolves <code>false</code>, <code>hideTrayIcon</code> is a no-op and <code>onTrayEvent</code> never fires. Dialogs throw on unsupported hosts (Android, unknown), so guard with <code>getHollowHost().platform</code> or ignore the return values.",
       "Tray events arrive through a window message and are drained each tick by the runtime, so your listener runs on the main flow.",
     "Windows 11 places new tray icons in the hidden-icons overflow (<code>^</code> next to the clock) by default; pin the app under Taskbar settings to keep it on the visible taskbar.",
     ],

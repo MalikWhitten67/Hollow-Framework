@@ -105,8 +105,8 @@
             <p>MSYS2, WinLibs or an existing install. <code>bun run build</code> checks <code>CC</code>, <code>gcc</code> on <code>PATH</code>, then common MinGW folders.</p>
           </div>
           <div class="kv">
-            <h4>Linux: gcc + X11 + Cairo</h4>
-            <p>Debian/Ubuntu: <code>sudo apt install build-essential libx11-dev libcairo2-dev pkg-config</code>. Fedora and Arch equivalents are in <a href="../docs-md/DESKTOP.md">docs-md/DESKTOP.md</a>.</p>
+            <h4>Linux: gcc + X11 + Cairo + GTK 3</h4>
+            <p>Debian/Ubuntu: <code>sudo apt install build-essential libx11-dev libcairo2-dev libgtk-3-dev pkg-config</code>. GTK 3 adds native file dialogs and D-Bus notifications; without it the backend still builds with those disabled. Fedora and Arch equivalents are in <a href="../docs-md/DESKTOP.md">docs-md/DESKTOP.md</a>.</p>
           </div>
           <div class="kv">
             <h4>Android (optional)</h4>
@@ -124,7 +124,7 @@ bun run demo</code></pre>
         <p><code>bun run build</code> compiles the native backend into <code>Core/build/</code> and emits a single-file executable into <code>dist/</code> with the native library embedded. <code>bun run demo</code> opens the showcase window directly with Bun. For hot reload, use <code>bun run dev</code> instead.</p>
 
         <div class="callout">
-          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 328 tests across 21 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
+          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 331 tests across 21 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
         </div>
 
         <p>Next: see <a href="#architecture">how the pieces fit</a>, or jump straight to the <a href="#inline-app">inline app demo</a>. The full props-and-examples listing lives in the <a href="components.html">component reference</a>.</p>
@@ -291,7 +291,7 @@ bun run demo</code></pre>
                 <li><b>Bridge.</b> The same TypeScript runtime and <code>SCHEMA</code> load <code>libhollow-linux-&lt;arch&gt;.so</code> over Bun FFI; the build embeds it in the single-file executable.</li>
                 <li><b>Paint.</b> Cairo draws antialiased rounded rectangles, gradients, text, transforms, rounded clips and shadows, with transparency through <code>cairo_set_source_rgba</code> and pattern stops.</li>
                 <li><b>Input.</b> X11 events follow the Win32 encoding. Clipboard text is served from a hidden 1x1 window while <code>hollow_poll_events</code> runs; foreign clipboard reads wait up to 1 s.</li>
-                <li><b>Platform.</b> Audio/video fall back to the <code>ffmpeg</code>, <code>ffprobe</code> and <code>ffplay</code> CLI tools; the folder picker uses the first of <code>zenity</code>, <code>kdialog</code>, <code>yad</code>, <code>matedialog</code>, <code>qarma</code> on <code>PATH</code>; storage lives under <code>$XDG_CONFIG_HOME/hollow/&lt;App&gt;</code>.</li>
+                <li><b>Platform.</b> Audio/video fall back to the <code>ffmpeg</code>, <code>ffprobe</code> and <code>ffplay</code> CLI tools. With GTK 3, open/save/folder dialogs are native <code>GtkFileChooserDialog</code> windows and notifications go through <code>org.freedesktop.Notifications</code> on the D-Bus session bus; storage lives under <code>$XDG_CONFIG_HOME/hollow/&lt;App&gt;</code>.</li>
               </ul>
             </div>
 
@@ -377,7 +377,7 @@ await launchApp(() =&gt; &lt;Basecamp /&gt;, { width: 900, height: 600, padding:
           <li><strong>Always shared:</strong> components, hooks, state, layout, text wrapping, CSS cascade, hit testing, focus order, scrolling, motion tracks and the command list.</li>
           <li><strong>Storage:</strong> <code>useStoredState</code> and <code>createSettings</code> work everywhere, but only Bun desktop hosts persist to disk. QuickJS on Android keeps values in memory for the session, and <code>storage.persistent</code> tells you which mode you are in.</li>
           <li><strong>Media:</strong> Windows uses Media Foundation; Linux uses <code>ffmpeg</code> / <code>ffprobe</code> / <code>ffplay</code>; Android reports unsupported.</li>
-          <li><strong>Desktop extras:</strong> file dialogs, notifications and tray icons are implemented for Windows. Other hosts throw (dialogs) or resolve to no-op/false (notifications, tray).</li>
+          <li><strong>Desktop extras:</strong> file dialogs and notifications are implemented for Windows and Linux (GTK 3 + D-Bus on Linux); tray icons are Windows-only. Other hosts throw (dialogs/folder picker) or resolve to no-op/false (notifications, tray).</li>
           <li><strong>Text:</strong> desktop backends can use richer font rendering; Android's POC backend draws a fixed 5x7 bitmap font, so ASCII-only UI text is the safe choice for a cross-platform app.</li>
         </ul>
       </section>
@@ -443,7 +443,7 @@ bun run dev</code></pre>
               <tr><td><code>bun run build:android</code></td><td>Generates <code>build/android/</code> from the Gradle template, bundles the app and runtime for QuickJS into <code>assets/hollow-app.js</code>, and runs <code>gradle assembleDebug</code> when Gradle is available.</td></tr>
               <tr><td><code>bun run package</code></td><td>Builds desktop installers: NSIS and MSI on Windows, <code>.deb</code> and AppImage on Linux. Flags: <code>--target</code>, <code>--format</code>, <code>--arch</code>, <code>--skip-build</code>, <code>--install-tools</code>, <code>--app-root</code>, <code>--name</code>, <code>--version</code>.</td></tr>
               <tr><td><code>bun run typecheck</code></td><td>Runs <code>tsc --noEmit</code> over the project.</td></tr>
-              <tr><td><code>bun run test</code></td><td>Runs 328 tests across 21 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
+              <tr><td><code>bun run test</code></td><td>Runs 331 tests across 21 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
               <tr><td><code>bun run create-app &lt;folder&gt;</code></td><td>Scaffolds a new app folder. Options: <code>--template</code>, <code>--name</code>, <code>--hollow</code>, <code>--force</code>, <code>--no-install</code>.</td></tr>
               <tr><td><code>hollow &lt;command&gt;</code></td><td>Installed CLI bin. Commands: <code>dev</code>, <code>build</code>, <code>build:android</code>, <code>package</code>, <code>create</code>, <code>--version</code>, <code>--help</code>. <code>dev</code>, <code>build</code> and <code>package</code> accept <code>--app-root=&lt;dir&gt;</code>.</td></tr>
             </tbody>
@@ -479,12 +479,12 @@ Core/
   hollow.h            the 83-symbol C ABI
   common/             hollow_core.c + hollow_css.c, #included by every backend
   win32/              windows.c (GDI / GDI+) + windows_media.c
-  linux/              linux.c (X11 + Cairo)
+  linux/              linux.c (X11 + Cairo, optional GTK 3 + GIO)
   android/            android.c, android_jni.c, CMakeLists.txt, Gradle template/
   quickjs/            QuickJS host + hollow_quickjs.c bridge + vendored QuickJS
 scripts/              build.ts, dev.ts, cli.ts, create-app.ts, installers.ts
 demo/app.tsx          one demo app for Windows, Linux and Android
-test/                 328 tests, stub backend, CSS native harness
+test/                 331 tests, stub backend, CSS native harness
 docs-md/              DESKTOP.md, ANDROID-POC.md, CSS-COMPATIBILITY.md
 docs/                 this static site: index.html, components.html, guides.html, assets/</code></pre>
         </div>
@@ -869,10 +869,10 @@ export function SavedNote() {
             <thead><tr><th>Backend</th><th>Source</th><th>Graphics &amp; engine</th><th>Notes</th></tr></thead>
             <tbody>
               <tr><td><strong>Windows</strong> (primary)</td><td><code>Core/win32/windows.c</code>, <code>windows_media.c</code></td><td>Win32 GDI / GDI+</td><td>Bun FFI. GDI+ path for antialiased rounded rects, alpha, transforms and shadows. Media Foundation, Win32 dialogs/notifications/tray.</td></tr>
-              <tr><td><strong>Linux</strong></td><td><code>Core/linux/linux.c</code></td><td>X11 + Cairo</td><td>Bun FFI. Cairo drawing, X11 clipboard, CLI folder pickers, FFmpeg fallback media.</td></tr>
+              <tr><td><strong>Linux</strong></td><td><code>Core/linux/linux.c</code></td><td>X11 + Cairo, optional GTK 3 + GIO</td><td>Bun FFI. Cairo drawing, X11 clipboard, native GTK 3 file/folder dialogs, D-Bus notifications, FFmpeg fallback media. Without GTK 3 dialogs and notifications return unavailable.</td></tr>
               <tr><td><strong>Android POC</strong></td><td><code>Core/android/android.c</code>, <code>android_jni.c</code>, <code>CMakeLists.txt</code></td><td>NDK software rasterizer into <code>ANativeWindow</code></td><td>QuickJS instead of Bun. <code>SurfaceView</code> input via JNI; 5x7 bitmap font; images not decoded.</td></tr>
               <tr><td><strong>QuickJS bridge</strong></td><td><code>Core/quickjs/hollow_quickjs.c</code></td><td>JS host glue</td><td>Installs <code>__hollowNative</code> wrappers for the ABI and <code>__hollowHost</code> (<code>platform</code>, timers, <code>log</code>, <code>now</code>).</td></tr>
-              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 83 symbols so the 328 tests run without a native library.</td></tr>
+              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 83 symbols so the 331 tests run without a native library.</td></tr>
             </tbody>
           </table>
         </div>
@@ -894,7 +894,7 @@ export function SavedNote() {
         </div>
 
         <h3>Compile checks</h3>
-        <p><code>bun run build</code> invokes the platform compiler and writes the library into <code>Core/build/</code>. The Windows build links <code>ole32</code> and <code>uuid</code> for shell dialogs, notifications and tray support, and <code>gdiplus</code> for antialiased drawing. The Linux build links X11 and Cairo. Android compiles <code>libhollow.so</code> through CMake and links the static QuickJS library.</p>
+        <p><code>bun run build</code> invokes the platform compiler and writes the library into <code>Core/build/</code>. The Windows build links <code>ole32</code> and <code>uuid</code> for shell dialogs, notifications and tray support, and <code>gdiplus</code> for antialiased drawing. The Linux build links X11 and Cairo, plus GTK 3 and GIO when <code>pkg-config gtk+-3.0</code> succeeds (with <code>-DHOLLOW_HAVE_GTK3</code>); without GTK 3 those parts compile as stubs. Android compiles <code>libhollow.so</code> through CMake and links the static QuickJS library.</p>
       </section>
 
       <!-- ============================================================ -->
@@ -1014,7 +1014,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           </div>
           <div class="kv">
             <h4>Native test coverage</h4>
-            <p>The 328 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux and Android drawing paths still need manual verification on real machines.</p>
+            <p>The 331 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux and Android drawing paths still need manual verification on real machines.</p>
           </div>
           <div class="kv">
             <h4>Video and media</h4>
@@ -1022,7 +1022,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           </div>
           <div class="kv">
             <h4>Desktop-only integrations</h4>
-            <p>File dialogs, notifications and the tray icon are Windows-only. Elsewhere dialogs throw and notifications/tray are no-ops returning false. The Linux folder picker needs one of zenity, kdialog, yad, matedialog or qarma. Windows 11 files new tray icons in the hidden-icons overflow (<code>^</code> next to the clock) until the app is pinned in Taskbar settings.</p>
+            <p>File dialogs and notifications are implemented on Windows and on Linux built with GTK 3 (native GTK dialogs; notifications through the D-Bus notification service). The tray icon is Windows-only. On unsupported hosts dialogs and the folder picker throw, while notifications and tray are no-ops returning false. Windows 11 files new tray icons in the hidden-icons overflow (<code>^</code> next to the clock) until the app is pinned in Taskbar settings.</p>
           </div>
           <div class="kv">
             <h4>Linux clipboard</h4>
@@ -1089,7 +1089,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
     </div>
     <div class="footer-bottom">
       <span>Hollow v0.1.0 &middot; early pre-alpha</span>
-      <span>83 ABI symbols &middot; 328 tests &middot; Windows / Linux / Android</span>
+      <span>83 ABI symbols &middot; 331 tests &middot; Windows / Linux / Android</span>
     </div>
   </div>
 </footer>

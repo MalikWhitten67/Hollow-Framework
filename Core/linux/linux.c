@@ -12,6 +12,14 @@
 #include <cairo/cairo.h>
 #include <cairo/cairo-xlib.h>
 
+#if defined(HOLLOW_HAVE_GTK3)
+#include <gtk/gtk.h>
+#include <gio/gio.h>
+#if defined(GDK_WINDOWING_X11)
+#include <gdk/gdkx.h>
+#endif
+#endif
+
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +28,6 @@
 #include <poll.h>
 #include <time.h>
 #include <unistd.h>
-#include <sys/wait.h>
 
 #include "../hollow.h"
 #include "../common/hollow_core.c"
@@ -1387,117 +1394,223 @@ HOLLOW_EXPORT int hollow_get_refresh_rate(void) {
 }
 
 /* ---------------------------------------------------------
-   Folder picker - native dialog through an installed helper
-   Tries zenity, kdialog, yad, matedialog and qarma (found on
-   PATH) and runs the first one without a shell. Returns 0 when
-   no helper is installed or the dialog was cancelled.
+   File dialogs and folder picker - native GTK 3 chooser
+   Built when gtk+-3.0 is found by pkg-config (the build script
+   defines HOLLOW_HAVE_GTK3). Without GTK 3 the exports below
+   report unavailable (0). The chooser is created in-process;
+   no external zenity/kdialog helper is invoked.
 --------------------------------------------------------- */
 
-static int find_program_in_path(const char *name, char *out, size_t out_size) {
-    const char *path = getenv("PATH");
-    if (!path) return 0;
-    const char *p = path;
-    while (*p) {
-        const char *end = strchr(p, ':');
-        size_t len = end ? (size_t)(end - p) : strlen(p);
-        size_t name_len = strlen(name);
-        if (len > 0 && len + 1 + name_len + 1 <= out_size) {
-            memcpy(out, p, len);
-            out[len] = '/';
-            memcpy(out + len + 1, name, name_len + 1);
-            if (access(out, X_OK) == 0) return 1;
-        }
-        if (!end) break;
-        p = end + 1;
+#if defined(HOLLOW_HAVE_GTK3)
+
+static int ensure_gtk_initialized(void) {
+    static int gtk_state = 0; /* 0 = not tried, 1 = ready, -1 = unavailable */
+    if (gtk_state == 0) {
+        static char *gtk_argv_storage[] = { (char *)"hollow", NULL };
+        int argc = 1;
+        char **argv = gtk_argv_storage;
+        gtk_state = gtk_init_check(&argc, &argv) ? 1 : -1;
     }
-    return 0;
+    return gtk_state == 1;
 }
 
-HOLLOW_EXPORT int hollow_pick_folder(char *buffer, int capacity) {
-    if (buffer && capacity > 0) buffer[0] = '\0';
-    if (!buffer || capacity < 2) return 0;
-
-    static const char *const helpers[] = { "zenity", "kdialog", "yad", "matedialog", "qarma" };
-    char exe[4096];
-    const char *helper = NULL;
-    for (size_t i = 0; i < sizeof(helpers) / sizeof(helpers[0]); i++) {
-        if (find_program_in_path(helpers[i], exe, sizeof(exe))) {
-            helper = helpers[i];
-            break;
-        }
-    }
-    if (!helper) return 0;
-
-    int fds[2];
-    if (pipe(fds) != 0) return 0;
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(fds[0]);
-        close(fds[1]);
-        return 0;
-    }
-    if (pid == 0) {
-        dup2(fds[1], STDOUT_FILENO);
-        close(fds[0]);
-        close(fds[1]);
-        if (strcmp(helper, "kdialog") == 0)
-            execlp(exe, exe, "--getexistingdirectory", ".", (char *)NULL);
-        else
-            execlp(exe, exe, "--file-selection", "--directory", "--title=Select a folder", (char *)NULL);
-        _exit(127);
-    }
-    close(fds[1]);
-
-    char data[8192];
-    size_t used = 0;
-    char scratch[1024];
-    for (;;) {
-        char *dst;
-        size_t room;
-        if (used < sizeof(data) - 1) {
-            dst = data + used;
-            room = sizeof(data) - 1 - used;
-        } else {
-            dst = scratch;
-            room = sizeof(scratch);
-        }
-        ssize_t n = read(fds[0], dst, room);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        if (dst != scratch) used += (size_t)n;
-    }
-    close(fds[0]);
-
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return 0;
-
-    while (used > 0 && (data[used - 1] == '\n' || data[used - 1] == '\r')) used--;
-    data[used] = '\0';
-    if (used == 0 || (int)used + 1 > capacity) return 0;
-    memcpy(buffer, data, used + 1);
+static int copy_utf8_to_buffer(const char *text, char *buffer, int capacity) {
+    if (!text || !*text || !buffer || capacity < 2) return 0;
+    size_t length = strlen(text);
+    if (length + 1 > (size_t)capacity) return 0;
+    memcpy(buffer, text, length + 1);
     return 1;
 }
 
-/* File dialogs, notifications and system tray are not implemented on Linux
-   yet; callers get the unavailable result (0) and no events. */
+static void add_gtk_filter(GtkFileChooser *chooser, const char *label, const char *spec) {
+    GtkFileFilter *filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(filter, label);
+    char **patterns = g_strsplit(spec, ";", -1);
+    for (int i = 0; patterns && patterns[i]; i++) {
+        char *pattern = g_strstrip(patterns[i]);
+        if (!*pattern) continue;
+        /* Windows treats *.* as every file; GTK needs the shorter glob. */
+        gtk_file_filter_add_pattern(filter, strcmp(pattern, "*.*") == 0 ? "*" : pattern);
+    }
+    g_strfreev(patterns);
+    gtk_file_chooser_add_filter(chooser, filter);
+}
+
+/* Parses the same "Label|pattern;pattern|Label2|pattern" string as the
+   Windows backend and installs each entry as a GTK file filter. When no
+   valid entry is present, a single "All files" filter is added. */
+static void add_gtk_file_filters(GtkFileChooser *chooser, const char *filters) {
+    char *copy = g_strdup((filters && *filters) ? filters : "All files|*.*");
+    if (!copy) return;
+    int count = 0;
+    char *cursor = copy;
+    while (cursor && *cursor) {
+        char *sep = strchr(cursor, '|');
+        if (!sep) break;
+        *sep = '\0';
+        char *label = cursor;
+        char *spec_text = sep + 1;
+        char *next = strchr(spec_text, '|');
+        if (next) *next = '\0';
+        if (*label && *spec_text) {
+            add_gtk_filter(chooser, label, spec_text);
+            count++;
+        }
+        if (!next) break;
+        cursor = next + 1;
+    }
+    g_free(copy);
+    if (count == 0) add_gtk_filter(chooser, "All files", "*.*");
+}
+
+static int show_gtk_file_dialog(GtkFileChooserAction action, char *buffer, int capacity,
+                                const char *title, const char *default_name,
+                                const char *filters) {
+    if (buffer && capacity > 0) buffer[0] = '\0';
+    if (!buffer || capacity < 2) return 0;
+    if (!ensure_gtk_initialized()) return 0;
+
+    const char *heading = (title && *title) ? title : NULL;
+    const char *accept_label = "_Open";
+    if (action == GTK_FILE_CHOOSER_ACTION_SAVE) {
+        accept_label = "_Save";
+        if (!heading) heading = "Save File";
+    } else if (action == GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER) {
+        accept_label = "_Select";
+        if (!heading) heading = "Select a project folder";
+    } else if (!heading) {
+        heading = "Open File";
+    }
+
+    GtkWidget *dialog = gtk_file_chooser_dialog_new(
+        heading, NULL, action,
+        "_Cancel", GTK_RESPONSE_CANCEL,
+        accept_label, GTK_RESPONSE_ACCEPT,
+        NULL);
+    if (!dialog) return 0;
+
+    GtkFileChooser *chooser = GTK_FILE_CHOOSER(dialog);
+    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
+
+    /* Attach to the Hollow window when both are X11 windows, so the dialog
+       stays above the app and does not get a separate taskbar entry. */
+    gtk_widget_realize(dialog);
+#if defined(GDK_WINDOWING_X11)
+    if (display && window) {
+        GdkWindow *gdk_window = gtk_widget_get_window(dialog);
+        if (gdk_window && GDK_IS_X11_WINDOW(gdk_window)) {
+            Window dialog_xid = GDK_WINDOW_XID(gdk_window);
+            if (dialog_xid) {
+                XSetTransientForHint(display, dialog_xid, window);
+                XFlush(display);
+            }
+        }
+    }
+#endif
+
+    if (action == GTK_FILE_CHOOSER_ACTION_SAVE) {
+        gtk_file_chooser_set_do_overwrite_confirmation(chooser, TRUE);
+        if (default_name && *default_name)
+            gtk_file_chooser_set_current_name(chooser, default_name);
+    }
+    if (action != GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER)
+        add_gtk_file_filters(chooser, filters);
+
+    int result = 0;
+    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        char *selected = gtk_file_chooser_get_filename(chooser);
+        if (selected) {
+            result = copy_utf8_to_buffer(selected, buffer, capacity);
+            g_free(selected);
+        }
+    }
+    gtk_widget_destroy(dialog);
+    if (!result) buffer[0] = '\0';
+    return result;
+}
+
+#endif /* HOLLOW_HAVE_GTK3 */
+
 HOLLOW_EXPORT int hollow_open_file_dialog(char *buffer, int capacity, const char *title, const char *filters) {
+#if defined(HOLLOW_HAVE_GTK3)
+    return show_gtk_file_dialog(GTK_FILE_CHOOSER_ACTION_OPEN, buffer, capacity, title, NULL, filters);
+#else
     (void)title; (void)filters;
     if (buffer && capacity > 0) buffer[0] = '\0';
     return 0;
+#endif
 }
 
 HOLLOW_EXPORT int hollow_save_file_dialog(char *buffer, int capacity, const char *title, const char *default_name, const char *filters) {
+#if defined(HOLLOW_HAVE_GTK3)
+    return show_gtk_file_dialog(GTK_FILE_CHOOSER_ACTION_SAVE, buffer, capacity, title, default_name, filters);
+#else
     (void)title; (void)default_name; (void)filters;
     if (buffer && capacity > 0) buffer[0] = '\0';
     return 0;
+#endif
 }
 
+HOLLOW_EXPORT int hollow_pick_folder(char *buffer, int capacity) {
+#if defined(HOLLOW_HAVE_GTK3)
+    return show_gtk_file_dialog(GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, buffer, capacity, NULL, NULL, NULL);
+#else
+    if (buffer && capacity > 0) buffer[0] = '\0';
+    return 0;
+#endif
+}
+
+/* Notifications use the freedesktop.org notification service over the
+   D-Bus session bus (org.freedesktop.Notifications.Notify). Returns 0 when
+   no session bus or notification daemon answers. */
 HOLLOW_EXPORT int hollow_notify(const char *title, const char *body) {
+#if defined(HOLLOW_HAVE_GTK3)
+    GError *error = NULL;
+    GDBusConnection *connection = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &error);
+    if (!connection) {
+        if (error) g_error_free(error);
+        return 0;
+    }
+
+    GVariantBuilder actions;
+    GVariantBuilder hints;
+    g_variant_builder_init(&actions, G_VARIANT_TYPE("as"));
+    g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+    GVariant *parameters = g_variant_new(
+        "(susss@as@a{sv}i)",
+        "Hollow",
+        (guint32)0,
+        "",
+        title ? title : "",
+        body ? body : "",
+        g_variant_builder_end(&actions),
+        g_variant_builder_end(&hints),
+        -1);
+
+    GVariant *reply = g_dbus_connection_call_sync(
+        connection,
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+        "Notify",
+        parameters,
+        G_VARIANT_TYPE("(u)"),
+        G_DBUS_CALL_FLAGS_NONE,
+        5000,
+        NULL,
+        &error);
+    int ok = reply ? 1 : 0;
+    if (reply) g_variant_unref(reply);
+    if (error) g_error_free(error);
+    g_object_unref(connection);
+    return ok;
+#else
     (void)title; (void)body;
     return 0;
+#endif
 }
 
+/* The system tray is not implemented on Linux yet. */
 HOLLOW_EXPORT int hollow_tray_show(const char *tooltip, const char *icon_path) {
     (void)tooltip; (void)icon_path;
     return 0;

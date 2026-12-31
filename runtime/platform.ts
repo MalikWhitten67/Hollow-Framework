@@ -1,7 +1,8 @@
 /**
  * Platform integrations: native file dialogs, system notifications and the
- * system tray. These are implemented by the Windows backend; other backends
- * return the unavailable result (0) so callers degrade gracefully.
+ * system tray. Dialogs and notifications are implemented by the Windows and
+ * Linux backends; the system tray is Windows-only. Unsupported backends return
+ * the unavailable result (0) so callers degrade gracefully.
  */
 import { getHollowHost, type HollowNative } from "./host";
 import { initNative } from "./native";
@@ -59,16 +60,16 @@ export function serializeFileDialogFilters(filters?: FileDialogFilter[]): string
   return parts.join("|");
 }
 
-function requireWindowsDialog(): void {
+function requireDialogPlatform(): void {
   const host = getHollowHost();
-  if (host.platform !== "win32") {
-    throw new Error("Native file dialogs are currently implemented for Windows only.");
+  if (host.platform !== "win32" && host.platform !== "linux") {
+    throw new Error("Native file dialogs are currently implemented for Windows and Linux only.");
   }
 }
 
 /** Opens the system open-file dialog. Resolves the absolute path, or null if cancelled. */
 export async function openFileDialog(options: OpenFileDialogOptions = {}): Promise<string | null> {
-  requireWindowsDialog();
+  requireDialogPlatform();
   const native = await initNative();
   return native.hollow_open_file_dialog(
     options.title ?? "",
@@ -78,7 +79,7 @@ export async function openFileDialog(options: OpenFileDialogOptions = {}): Promi
 
 /** Opens the system save-file dialog. Resolves the absolute path, or null if cancelled. */
 export async function saveFileDialog(options: SaveFileDialogOptions = {}): Promise<string | null> {
-  requireWindowsDialog();
+  requireDialogPlatform();
   const native = await initNative();
   return native.hollow_save_file_dialog(
     options.title ?? "",
@@ -90,11 +91,12 @@ export async function saveFileDialog(options: SaveFileDialogOptions = {}): Promi
 /**
  * Shows a system notification. Resolves true when the notification was handed
  * to the OS, false on platforms without native notifications or when the OS
- * declines it (for example with notifications disabled).
+ * declines it (for example with notifications disabled). Linux sends it through
+ * the freedesktop.org notification service on the D-Bus session bus.
  */
 export async function showNotification(title: string, body = ""): Promise<boolean> {
   const host = getHollowHost();
-  if (host.platform !== "win32") return false;
+  if (host.platform !== "win32" && host.platform !== "linux") return false;
   const native = await initNative();
   if (typeof native.hollow_notify !== "function") return false;
   return native.hollow_notify(title, body) !== 0;

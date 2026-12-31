@@ -8,8 +8,8 @@ export async function initNative(): Promise<HollowNative> {
 /** Opens the operating system folder picker. Returns a UTF-8 absolute path. */
 export async function pickNativeFolder(): Promise<string | null> {
   const host = getHollowHost();
-  if (host.platform !== "win32" && host.platform !== "android") {
-    throw new Error("The native folder picker is currently implemented for Windows.");
+  if (host.platform !== "win32" && host.platform !== "linux" && host.platform !== "android") {
+    throw new Error("The native folder picker is currently implemented for Windows, Linux and Android.");
   }
   const native = await initNative();
   return native.hollow_pick_folder();

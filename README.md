@@ -56,7 +56,7 @@ The TypeScript runtime handles application logic and component execution. Native
 
 ## Quick start (Windows and Linux)
 
-Requirements: Bun 1.1+, plus either MinGW-w64 GCC (Windows) or gcc with the X11 and Cairo development headers (Linux).
+Requirements: Bun 1.1+, plus either MinGW-w64 GCC (Windows) or gcc with the X11, Cairo and GTK 3 development headers (Linux). Without GTK 3 the Linux backend still builds, but native file dialogs and notifications are disabled.
 
 ```sh
 bun install
@@ -323,8 +323,8 @@ Keyed list rules: give each sibling item a stable `key` from its data identity. 
 
 - [x] Windows and Linux windowing, input, scrolling, clipboard, and folder picker.
 - [x] Refresh-rate-aware tick loop.
-- [x] Windows file dialogs (`IFileOpenDialog` / `IFileSaveDialog`), notifications, system tray (see [Platform APIs](#file-dialogs-notifications-and-the-system-tray-windows)).
-- [ ] Linux notifications and a native GTK file chooser without helper binaries.
+- [x] Windows file dialogs (`IFileOpenDialog` / `IFileSaveDialog`), notifications and system tray, plus Linux GTK 3 file dialogs/folder picker and D-Bus notifications without helper binaries (see [Platform APIs](#file-dialogs-notifications-and-the-system-tray-windows-and-linux)).
+- [ ] Linux system tray icon.
 - [ ] macOS backend.
 - [ ] Android: soft keyboard on focus, Back button hook, non-ASCII text, clipboard, picker, image decoding, release signing.
 - [ ] Networking API on the embedded QuickJS host (`fetch`).
@@ -415,13 +415,14 @@ Keyed list rules: give each sibling item a stable `key` from its data identity. 
 
 ### Native Platform Integration
 
-- [x] Linux backend (X11 + Cairo; clipboard through X11 selections, folder picker through zenity/kdialog when installed).
+- [x] Linux backend (X11 + Cairo; clipboard through X11 selections; native GTK 3 file/folder dialogs and D-Bus notifications).
 - [ ] macOS backend.
 - [x] Shared native API contract (83 symbols across Windows, Linux and Android).
-- [x] Native open/save file dialogs on Windows; Linux and Android stub the symbols and return unavailable.
+- [x] Native open/save/folder dialogs on Windows and Linux (GTK 3 on Linux); Android stubs the symbols and returns unavailable.
 - [x] Windows system clipboard integration (UTF-8).
 - [x] Linux clipboard integration (UTF-8; X11 CLIPBOARD selection).
 - [x] Windows notifications (tray balloon / system toast via `Shell_NotifyIconW`).
+- [x] Linux notifications through the freedesktop.org notification service on the D-Bus session bus.
 - [ ] Window management (programmatic move/resize/minimize/maximize).
 - [x] Windows system tray icon with click, right-click, double-click and notification-click events.
 
@@ -627,7 +628,7 @@ Options: `--target=win32|linux|all` (default: this host's target), `--format=nsi
 | Linux | `deb` | `linux/deb/<package>_<version>_<arch>/DEBIAN/control` plus `usr/bin`, `.desktop` entry and icon | `<package>_<version>_<arch>.deb` | `dpkg-deb` |
 | Linux | `appimage` | `linux/appimage/<Name>.AppDir` with `AppRun`, `usr/bin`, `.desktop` and PNG icon | `<Name>-<version>-<arch>.AppImage` | `appimagetool` (and FUSE, or `APPIMAGE_EXTRACT_AND_RUN=1`) |
 
-Metadata comes from `package.json` `"hollow"` (`name`, `appName`, `version`, `description`, `publisher`, `copyright`, `homepage`, `icon`) or `package.json` fallbacks; `--name` and `--version` override it. Windows uses a `.ico` icon (auto-detected at `assets/icon.ico`, `icon.ico`, `build/icon.ico`, `resources/icon.ico`, `assets/app.ico`, `app.ico`); Linux uses a `.png` (`assets/icon.png`, `icon.png`, `build/icon.png`, `resources/icon.png`, ...) and generates a 256x256 fallback PNG when none exists. When a tool is missing, the definition is still written, the exact finishing command and the install steps for the missing tool are printed, and the command exits non-zero so CI notices. `--install-tools` runs those install steps before packaging: NSIS through winget/choco/scoop, the .NET SDK plus `dotnet tool install --global wix`, `dpkg-dev`/`dpkg` through the Linux package manager (via `sudo -n`), and appimagetool downloaded into `~/.local/bin`; it also accepts the WiX v7+ Open Source Maintenance Fee EULA with `wix eula accept wix7`, so only pass `--install-tools` if you agree to that license. Hollow also checks the tools' usual install locations after installing. `build/` is gitignored and can be deleted once `dist/` has the installers. The Linux backends must be built on Linux (with gcc/X11/Cairo) to produce a runnable `dist/<Name>`; the NSIS/WiX/Linux definitions and staging are generated on any host.
+Metadata comes from `package.json` `"hollow"` (`name`, `appName`, `version`, `description`, `publisher`, `copyright`, `homepage`, `icon`) or `package.json` fallbacks; `--name` and `--version` override it. Windows uses a `.ico` icon (auto-detected at `assets/icon.ico`, `icon.ico`, `build/icon.ico`, `resources/icon.ico`, `assets/app.ico`, `app.ico`); Linux uses a `.png` (`assets/icon.png`, `icon.png`, `build/icon.png`, `resources/icon.png`, ...) and generates a 256x256 fallback PNG when none exists. When a tool is missing, the definition is still written, the exact finishing command and the install steps for the missing tool are printed, and the command exits non-zero so CI notices. `--install-tools` runs those install steps before packaging: NSIS through winget/choco/scoop, the .NET SDK plus `dotnet tool install --global wix`, `dpkg-dev`/`dpkg` through the Linux package manager (via `sudo -n`), and appimagetool downloaded into `~/.local/bin`; it also accepts the WiX v7+ Open Source Maintenance Fee EULA with `wix eula accept wix7`, so only pass `--install-tools` if you agree to that license. Hollow also checks the tools' usual install locations after installing. `build/` is gitignored and can be deleted once `dist/` has the installers. The Linux backends must be built on Linux (with gcc/X11/Cairo, plus optional GTK 3 for dialogs and notifications) to produce a runnable `dist/<Name>`; the NSIS/WiX/Linux definitions and staging are generated on any host.
 
 ### Dev mode
 
@@ -799,9 +800,9 @@ Notes:
 - A corrupt or unexpected document (invalid JSON, wrong shape, unknown `version`) reports a `storage` warning, loads as empty and is replaced by the next successful write. Writes go through a temporary file and rename where possible, so an interrupted write does not truncate the existing file. File names are derived from the URL-encoded namespace, so any string works as a namespace.
 - For tests, private stores or a custom host, `createMemoryStorageBackend(initial?)` returns an in-memory `HollowStorageBackend` with a `snapshot()` helper; pass `backend: null` to `createStorage` for a fresh, isolated memory store. A host can supply its own backend through `HollowHost.storage` (`persistent`, `location?`, `read(namespace)`, `write(namespace, contents)`, `remove(namespace)`).
 
-### File dialogs, notifications and the system tray (Windows)
+### File dialogs, notifications and the system tray (Windows and Linux)
 
-These platform APIs are implemented by the Windows backend. On other platforms `openFileDialog` / `saveFileDialog` throw (like `pickNativeFolder`), `showNotification` and `showTrayIcon` resolve `false`, and `hideTrayIcon` is a no-op, so guard them with `getHollowHost().platform === "win32"`.
+`openFileDialog`, `saveFileDialog` and `pickNativeFolder` are implemented by the Windows and Linux backends; `showNotification` is implemented on both too. Windows uses `IFileOpenDialog` / `IFileSaveDialog` and `Shell_NotifyIconW`; Linux uses native GTK 3 file chooser dialogs and the freedesktop.org notification service over D-Bus. The system tray is Windows-only. On unsupported platforms (including Android) `openFileDialog` / `saveFileDialog` / `pickNativeFolder` throw, `showNotification` and `showTrayIcon` resolve `false`, and `hideTrayIcon` is a no-op, so guard them with `getHollowHost().platform`.
 
 ```tsx
 import {
@@ -809,7 +810,7 @@ import {
   showNotification, showTrayIcon,
 } from "@vaderjs/hollow";
 
-// Open / save dialogs use the modern IFileOpenDialog / IFileSaveDialog COM UI.
+// Open / save dialogs use the native Windows COM UI or the GTK 3 file chooser on Linux.
 const image = await openFileDialog({
   title: "Open image",
   filters: [
@@ -825,11 +826,12 @@ const target = await saveFileDialog({
   filters: [{ name: "PDF", extensions: ["pdf"] }],
 });
 
-// System notification. Resolves true once handed to Windows, false if declined
-// (for example with notifications disabled or Focus Assist on).
+// System notification. Resolves true once handed to the OS, false if declined
+// (for example with notifications disabled or Focus Assist on); Linux sends it
+// through the D-Bus notification service and returns false without one.
 await showNotification("Build finished", "All 96 tests passed");
 
-// Tray icon (tooltip + optional .ico path; defaults to the application icon).
+// Tray icon (Windows only; tooltip + optional .ico path; defaults to the application icon).
 await showTrayIcon({ tooltip: "Hollow Studio", icon: "C:\\app\\icon.ico" });
 
 // Tray events are drained by the window's event loop on each tick.
@@ -842,8 +844,10 @@ const stop = onTrayEvent((event) => {
 
 Notes:
 
-- Dialogs are modal and block the calling JS frame until the user picks a file or cancels; `openFileDialog` returns `null` on cancel.
-- Notifications and the tray icon need a running Hollow window (the tray icon is anchored to its window handle) and are removed when the window closes.
+- Dialogs are modal and block the calling JS frame until the user picks a file or cancels; `openFileDialog` returns `null` on cancel. On Linux, building without GTK 3 makes the dialog symbols return unavailable (`null` / 0) instead of throwing.
+- Linux file dialogs and the folder picker are native GTK 3 `GtkFileChooserDialog` windows, with no `zenity` / `kdialog` helper binaries. They need an X11 or Wayland display and the GTK 3 development library at build time (`pkg-config gtk+-3.0`); filters use the same `Label|*.ext;*.ext|...` syntax as Windows, and `*.*` is shown as `*`.
+- Linux notifications call `org.freedesktop.Notifications.Notify` on the D-Bus session bus, so a notification daemon must be running; without a session bus or service, `showNotification` resolves `false`.
+- Notifications and the Windows tray icon need a running Hollow window (the tray icon is anchored to its window handle) and are removed when the window closes. The Linux system tray is not implemented; `showTrayIcon` resolves `false`.
 - Tray balloon notifications follow Windows notification settings: they can appear as a toast or in the Action Center, or be suppressed silently while `showNotification` still resolves `true`.
 - Windows 11 places new tray icons in the hidden-icons overflow (the `^` button next to the clock) by default; pin the app under Settings > Personalization > Taskbar > Other system tray apps to keep it on the visible taskbar.
 
@@ -851,7 +855,7 @@ Notes:
 
 - The package entrypoint and component exports are in place, but this is not yet a published npm package. Use the GitHub install command above.
 - A native library must be built from the repository for the target OS/architecture with `bun run build` (Windows `hollow.dll` or Linux `libhollow-linux-<arch>.so`, written to `Core/build/`). Prebuilt libraries are not published yet, and macOS has no backend.
-- The Linux backend is usable for development (X11 + Cairo), clipboard and folder picker are supported (X11 selection and an installed zenity/kdialog helper). File dialogs, notifications and the system tray are Windows-only for now: Linux and Android export the same ABI symbols as stubs that report unavailable. See [docs/DESKTOP.md](docs/DESKTOP.md) for the feature table and verification status.
+- The Linux backend is usable for development (X11 + Cairo). Clipboard (X11 selection), file dialogs, folder picker and notifications are supported when built against GTK 3 and a running D-Bus notification service; the system tray is Windows-only. Android exports the dialog/notification/tray symbols as stubs that report unavailable. See [docs/DESKTOP.md](docs/DESKTOP.md) for the feature table and verification status.
 - Text controls are an early implementation. Selection, clipboard integration, IME composition, visual caret/selection rendering, multiline wrapping, and native accessibility semantics are still pending.\n- The current Select is an inline dropdown prototype, not yet a fully featured native popup.
 - Persistent storage is file-backed on Bun desktop builds only. Android/QuickJS have no storage callbacks yet, so `storage`, `useStoredState` and `createSettings` keep values in memory for the session there (`storage.persistent === false`).
 - The component library is intentionally small and evolving. Do not treat the current API as stable until the package reaches a tagged release.
