@@ -228,6 +228,12 @@ HOLLOW_EXPORT int   hollow_get_click_x(void);
 HOLLOW_EXPORT int   hollow_get_click_y(void);
 HOLLOW_EXPORT void  hollow_clear_click(void);
 
+/* Secondary (right) clicks for context menus. */
+HOLLOW_EXPORT int   hollow_has_right_click(void);
+HOLLOW_EXPORT int   hollow_get_right_click_x(void);
+HOLLOW_EXPORT int   hollow_get_right_click_y(void);
+HOLLOW_EXPORT void  hollow_clear_right_click(void);
+
 HOLLOW_EXPORT int   hollow_is_mouse_down(void);
 HOLLOW_EXPORT int   hollow_has_mouse_move(void);
 HOLLOW_EXPORT int   hollow_get_mouse_x(void);

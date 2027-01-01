@@ -176,6 +176,136 @@ window.HOLLOW_API = {
       "signature": "function AlertDescription({ children, style }: BaseProps): any"
     },
     {
+      "id": "AlertDialog",
+      "name": "AlertDialog",
+      "kind": "component",
+      "group": "components",
+      "module": "runtime/components/overlays.tsx",
+      "summary": "Confirmation dialog built on Dialog: role=\"alertdialog\", no close (X) button, Escape/Cancel dismiss, initial focus on Cancel (or Confirm when the cancel button is hidden) and focus restored afterwards.",
+      "deprecated": false,
+      "signature": "function AlertDialog({ open, onOpenChange, title, description, children, confirmLabel, cancelLabel, onConfirm, onCancel, destructive, showCancel, confirmDisabled, width, placement, id, style, panelStyle, backdropStyle }: AlertDialogProps): any"
+    },
+    {
+      "id": "AlertDialogProps",
+      "name": "AlertDialogProps",
+      "kind": "interface",
+      "group": "components",
+      "module": "runtime/components/overlays.tsx",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AlertDialogProps",
+      "members": [
+        {
+          "name": "open",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "title",
+          "type": "HollowChild",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "description",
+          "type": "HollowChild",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "children",
+          "type": "HollowChild",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "confirmLabel",
+          "type": "HollowChild",
+          "optional": true,
+          "description": "Confirm button label (default \"Continue\")."
+        },
+        {
+          "name": "cancelLabel",
+          "type": "HollowChild",
+          "optional": true,
+          "description": "Cancel button label (default \"Cancel\")."
+        },
+        {
+          "name": "onConfirm",
+          "type": "() => void",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "onCancel",
+          "type": "() => void",
+          "optional": true,
+          "description": "Called when the dialog is dismissed with Escape, Cancel or (if enabled) the backdrop."
+        },
+        {
+          "name": "destructive",
+          "type": "boolean",
+          "optional": true,
+          "description": "Style the confirm button as destructive."
+        },
+        {
+          "name": "showCancel",
+          "type": "boolean",
+          "optional": true,
+          "description": "Hide the cancel button (single-action acknowledgement). Default true shows it."
+        },
+        {
+          "name": "confirmDisabled",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "placement",
+          "type": "\"center\" | \"top\" | \"bottom\"",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "style",
+          "type": "Record<string, unknown>",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "panelStyle",
+          "type": "Record<string, unknown>",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "backdropStyle",
+          "type": "Record<string, unknown>",
+          "optional": true,
+          "description": ""
+        }
+      ]
+    },
+    {
       "id": "AlertProps",
       "name": "AlertProps",
       "kind": "interface",
@@ -974,6 +1104,94 @@ window.HOLLOW_API = {
       "signature": "function Column({ children, gap, padding, width, height, className, attributes, style }: LayoutProps): any"
     },
     {
+      "id": "ContextMenu",
+      "name": "ContextMenu",
+      "kind": "component",
+      "group": "components",
+      "module": "runtime/components/menus.tsx",
+      "summary": "Right-click context menu. The wrapper captures secondary (right) clicks via onContextMenu, opens a floating menu at the pointer and restores focus when an item is chosen or Escape closes it.",
+      "deprecated": false,
+      "signature": "function ContextMenu({ items, children, disabled, open, onOpenChange, onSelect, position, width, id, style, menuStyle }: ContextMenuProps): any"
+    },
+    {
+      "id": "ContextMenuProps",
+      "name": "ContextMenuProps",
+      "kind": "interface",
+      "group": "components",
+      "module": "runtime/components/menus.tsx",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface ContextMenuProps",
+      "members": [
+        {
+          "name": "items",
+          "type": "MenuItem[]",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "children",
+          "type": "HollowChild",
+          "optional": true,
+          "description": "Area that opens the menu on right-click."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "optional": true,
+          "description": "Controlled open state (use with onOpenChange)."
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "onSelect",
+          "type": "(item: MenuItem, index: number) => void",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "position",
+          "type": "{ x: number; y: number; }",
+          "optional": true,
+          "description": "Controlled top-left position in wrapper-local coordinates."
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "style",
+          "type": "Record<string, unknown>",
+          "optional": true,
+          "description": "Styles for the wrapper around the right-click area."
+        },
+        {
+          "name": "menuStyle",
+          "type": "Record<string, unknown>",
+          "optional": true,
+          "description": ""
+        }
+      ]
+    },
+    {
       "id": "DataGrid",
       "name": "DataGrid",
       "kind": "component",
@@ -1687,7 +1905,7 @@ window.HOLLOW_API = {
       "module": "runtime/components/overlays.tsx",
       "summary": "Modal dialog in shadcn's style. The backdrop paints the theme's translucent `overlay` scrim token (`rgba(0, 0, 0, 0.5)` by default) through native ARGB paint.",
       "deprecated": false,
-      "signature": "function Dialog({ open, onOpenChange, onClose, title, description, children, footer, actions, closeLabel, showCloseButton, closeOnBackdrop, width, placement, id, style, panelStyle, backdropStyle }: DialogProps): any"
+      "signature": "function Dialog({ open, onOpenChange, onClose, title, description, children, footer, actions, closeLabel, showCloseButton, closeOnBackdrop, closeOnEscape, role, initialFocus, width, placement, id, style, panelStyle, backdropStyle }: DialogProps): any"
     },
     {
       "id": "DialogProps",
@@ -1766,6 +1984,24 @@ window.HOLLOW_API = {
           "description": ""
         },
         {
+          "name": "closeOnEscape",
+          "type": "boolean",
+          "optional": true,
+          "description": "Close on Escape (default true)."
+        },
+        {
+          "name": "role",
+          "type": "\"dialog\" | \"alertdialog\"",
+          "optional": true,
+          "description": "ARIA role for the panel: \"dialog\" (default) or \"alertdialog\"."
+        },
+        {
+          "name": "initialFocus",
+          "type": "string",
+          "optional": true,
+          "description": "Initial focus target id inside the panel (defaults to the first focusable child)."
+        },
+        {
           "name": "width",
           "type": "number",
           "optional": true,
@@ -1818,32 +2054,32 @@ window.HOLLOW_API = {
       "name": "DropdownMenu",
       "kind": "component",
       "group": "components",
-      "module": "runtime/components/overlays.tsx",
+      "module": "runtime/components/menus.tsx",
       "summary": "Button-triggered menu that floats below (or flips above) its trigger.",
       "deprecated": false,
-      "signature": "function DropdownMenu({ items, triggerLabel, triggerVariant, triggerSize, triggerStyle, open, defaultOpen, onOpenChange, onSelect, align, width, disabled, id, style, menuStyle }: DropdownMenuProps): any"
+      "signature": "function DropdownMenu({ items, triggerLabel, triggerVariant, triggerSize, triggerStyle, open, defaultOpen, onOpenChange, onSelect, align, width, disabled, closeOnOutsideClick, id, style, menuStyle }: DropdownMenuProps): any"
     },
     {
       "id": "DropdownMenuItem",
       "name": "DropdownMenuItem",
-      "kind": "interface",
+      "kind": "type",
       "group": "components",
-      "module": "runtime/components/overlays.tsx",
-      "summary": "",
+      "module": "runtime/components/menus.tsx",
+      "summary": "Backwards-compatible name for the dropdown item shape.",
       "deprecated": false,
-      "signature": "interface DropdownMenuItem",
+      "typeText": "type DropdownMenuItem = MenuItem",
       "members": [
         {
           "name": "label",
           "type": "HollowChild",
-          "optional": false,
-          "description": ""
+          "optional": true,
+          "description": "Visible label. Optional (and ignored) for \"separator\" entries."
         },
         {
           "name": "onSelect",
           "type": "() => void",
           "optional": true,
-          "description": ""
+          "description": "Called when the entry is chosen (also runs for checkbox/radio entries)."
         },
         {
           "name": "disabled",
@@ -1855,13 +2091,37 @@ window.HOLLOW_API = {
           "name": "shortcut",
           "type": "HollowChild",
           "optional": true,
-          "description": ""
+          "description": "Right-aligned shortcut hint."
         },
         {
           "name": "destructive",
           "type": "boolean",
           "optional": true,
           "description": ""
+        },
+        {
+          "name": "kind",
+          "type": "MenuItemKind",
+          "optional": true,
+          "description": "Entry kind. Defaults to \"item\"."
+        },
+        {
+          "name": "checked",
+          "type": "boolean",
+          "optional": true,
+          "description": "Checked state for \"checkbox\" and \"radio\" entries."
+        },
+        {
+          "name": "onCheckedChange",
+          "type": "(checked: boolean) => void",
+          "optional": true,
+          "description": "Called with the next checked state when a \"checkbox\" entry is chosen."
+        },
+        {
+          "name": "icon",
+          "type": "HollowChild",
+          "optional": true,
+          "description": "Leading icon, swatch or glyph."
         }
       ]
     },
@@ -1870,14 +2130,14 @@ window.HOLLOW_API = {
       "name": "DropdownMenuProps",
       "kind": "interface",
       "group": "components",
-      "module": "runtime/components/overlays.tsx",
+      "module": "runtime/components/menus.tsx",
       "summary": "",
       "deprecated": false,
       "signature": "interface DropdownMenuProps",
       "members": [
         {
           "name": "items",
-          "type": "DropdownMenuItem[]",
+          "type": "MenuItem[]",
           "optional": false,
           "description": ""
         },
@@ -1925,7 +2185,7 @@ window.HOLLOW_API = {
         },
         {
           "name": "onSelect",
-          "type": "(item: DropdownMenuItem, index: number) => void",
+          "type": "(item: MenuItem, index: number) => void",
           "optional": true,
           "description": ""
         },
@@ -1946,6 +2206,12 @@ window.HOLLOW_API = {
           "type": "boolean",
           "optional": true,
           "description": ""
+        },
+        {
+          "name": "closeOnOutsideClick",
+          "type": "boolean",
+          "optional": true,
+          "description": "Close when a click lands outside the menu (default true)."
         },
         {
           "name": "id",
@@ -2480,6 +2746,200 @@ window.HOLLOW_API = {
       ]
     },
     {
+      "id": "Menubar",
+      "name": "Menubar",
+      "kind": "component",
+      "group": "components",
+      "module": "runtime/components/menus.tsx",
+      "summary": "Horizontal application menu bar (File / Edit / View ...). Each menu opens beneath its trigger; ArrowLeft/ArrowRight move between triggers (and between open menus), ArrowDown/ArrowUp open and enter a menu, Escape closes it.",
+      "deprecated": false,
+      "signature": "function Menubar({ menus, open, defaultOpen, onOpenChange, onSelect, width, closeOnOutsideClick, id, style, menuStyle }: MenubarProps): any"
+    },
+    {
+      "id": "MenubarMenu",
+      "name": "MenubarMenu",
+      "kind": "interface",
+      "group": "components",
+      "module": "runtime/components/menus.tsx",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface MenubarMenu",
+      "members": [
+        {
+          "name": "label",
+          "type": "HollowChild",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "items",
+          "type": "MenuItem[]",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "description": "Dropdown width for this menu."
+        }
+      ]
+    },
+    {
+      "id": "MenubarProps",
+      "name": "MenubarProps",
+      "kind": "interface",
+      "group": "components",
+      "module": "runtime/components/menus.tsx",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface MenubarProps",
+      "members": [
+        {
+          "name": "menus",
+          "type": "MenubarMenu[]",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "open",
+          "type": "number",
+          "optional": true,
+          "description": "Controlled index of the open menu (null = all closed)."
+        },
+        {
+          "name": "defaultOpen",
+          "type": "number",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(index: number | null) => void",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "onSelect",
+          "type": "(item: MenuItem, menuIndex: number, itemIndex: number) => void",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "description": "Default dropdown width (default 196)."
+        },
+        {
+          "name": "closeOnOutsideClick",
+          "type": "boolean",
+          "optional": true,
+          "description": "Close when a click lands outside the menubar (default true)."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "style",
+          "type": "Record<string, unknown>",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "menuStyle",
+          "type": "Record<string, unknown>",
+          "optional": true,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "MenuItem",
+      "name": "MenuItem",
+      "kind": "interface",
+      "group": "components",
+      "module": "runtime/components/menus.tsx",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface MenuItem",
+      "members": [
+        {
+          "name": "label",
+          "type": "HollowChild",
+          "optional": true,
+          "description": "Visible label. Optional (and ignored) for \"separator\" entries."
+        },
+        {
+          "name": "onSelect",
+          "type": "() => void",
+          "optional": true,
+          "description": "Called when the entry is chosen (also runs for checkbox/radio entries)."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "shortcut",
+          "type": "HollowChild",
+          "optional": true,
+          "description": "Right-aligned shortcut hint."
+        },
+        {
+          "name": "destructive",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "kind",
+          "type": "MenuItemKind",
+          "optional": true,
+          "description": "Entry kind. Defaults to \"item\"."
+        },
+        {
+          "name": "checked",
+          "type": "boolean",
+          "optional": true,
+          "description": "Checked state for \"checkbox\" and \"radio\" entries."
+        },
+        {
+          "name": "onCheckedChange",
+          "type": "(checked: boolean) => void",
+          "optional": true,
+          "description": "Called with the next checked state when a \"checkbox\" entry is chosen."
+        },
+        {
+          "name": "icon",
+          "type": "HollowChild",
+          "optional": true,
+          "description": "Leading icon, swatch or glyph."
+        }
+      ]
+    },
+    {
+      "id": "MenuItemKind",
+      "name": "MenuItemKind",
+      "kind": "type",
+      "group": "components",
+      "module": "runtime/components/menus.tsx",
+      "summary": "",
+      "deprecated": false,
+      "typeText": "type MenuItemKind = \"item\" | \"separator\" | \"label\" | \"checkbox\" | \"radio\""
+    },
+    {
       "id": "Motion",
       "name": "Motion",
       "kind": "component",
@@ -2633,6 +3093,166 @@ window.HOLLOW_API = {
           "name": "layout",
           "type": "MotionTransition",
           "optional": true,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "Popover",
+      "name": "Popover",
+      "kind": "component",
+      "group": "components",
+      "module": "runtime/components/overlays.tsx",
+      "summary": "Non-modal floating panel anchored to a trigger. Clicking the trigger toggles it, clicking outside dismisses it, and Escape closes it while the trigger or any focusable panel content that handles Escape has focus.",
+      "deprecated": false,
+      "signature": "function Popover({ trigger, children, open, defaultOpen, onOpenChange, align, side, width, offset, disabled, closeOnOutsideClick, closeOnEscape, role, label, id, style, triggerStyle, contentStyle }: PopoverProps): any"
+    },
+    {
+      "id": "PopoverProps",
+      "name": "PopoverProps",
+      "kind": "interface",
+      "group": "components",
+      "module": "runtime/components/overlays.tsx",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface PopoverProps",
+      "members": [
+        {
+          "name": "trigger",
+          "type": "HollowChild | ((state: PopoverTriggerState) => HollowChild)",
+          "optional": false,
+          "description": "Trigger element (cloned to add click/keyboard/aria wiring), a render function receiving the open state + toggle/close, or plain content that is wrapped in a focusable button-like row."
+        },
+        {
+          "name": "children",
+          "type": "HollowChild | ((close: () => void) => HollowChild)",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "align",
+          "type": "\"start\" | \"end\"",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "side",
+          "type": "\"top\" | \"bottom\"",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "offset",
+          "type": "number",
+          "optional": true,
+          "description": "Gap in px between the trigger and the panel (default 8)."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "closeOnOutsideClick",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "closeOnEscape",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "optional": true,
+          "description": "ARIA role for the panel (default \"dialog\")."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "optional": true,
+          "description": "Accessible label for the panel when it has no visible heading."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "style",
+          "type": "Record<string, unknown>",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "triggerStyle",
+          "type": "Record<string, unknown>",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "contentStyle",
+          "type": "Record<string, unknown>",
+          "optional": true,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "PopoverTriggerState",
+      "name": "PopoverTriggerState",
+      "kind": "interface",
+      "group": "components",
+      "module": "runtime/components/overlays.tsx",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface PopoverTriggerState",
+      "members": [
+        {
+          "name": "open",
+          "type": "boolean",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "toggle",
+          "type": "() => void",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "close",
+          "type": "() => void",
+          "optional": false,
           "description": ""
         }
       ]
@@ -4863,7 +5483,7 @@ window.HOLLOW_API = {
       "module": "runtime/accessibility.ts",
       "summary": "",
       "deprecated": false,
-      "typeText": "type AccessibilityRole = \"link\" | \"row\" | \"search\" | \"time\" | \"tree\" | \"alert\" | \"alertdialog\" | \"application\" | \"article\" | \"banner\" | \"blockquote\" | \"button\" | \"caption\" | \"cell\" | \"checkbox\" | \"code\" | \"columnheader\" | \"combobox\" | \"complementary\" | \"contentinfo\" | \"definition\" | \"deletion\" | \"dialog\" | \"directory\" | \"document\" | \"emphasis\" | \"feed\" | \"figure\" | \"form\" | \"generic\" | \"grid\" | \"gridcell\" | \"group\" | \"heading\" | \"img\" | \"insertion\" | \"list\" | \"listbox\" | \"listitem\" | \"log\" | \"main\" | \"marquee\" | \"math\" | \"menu\" | \"menubar\" | \"menuitem\" | \"menuitemcheckbox\" | \"menuitemradio\" | \"meter\" | \"navigation\" | \"note\" | \"option\" | \"paragraph\" | \"progressbar\" | \"radio\" | \"radiogroup\" | \"region\" | \"rowgroup\" | \"rowheader\" | \"scrollbar\" | \"searchbox\" | \"separator\" | \"slider\" | \"spinbutton\" | \"status\" | \"strong\" | \"subscript\" | \"superscript\" | \"switch\" | \"tab\" | \"table\" | \"tablist\" | \"tabpanel\" | \"term\" | \"textbox\" | \"timer\" | \"toolbar\" | \"tooltip\" | \"treegrid\" | \"treeitem\""
+      "typeText": "type AccessibilityRole = \"link\" | \"row\" | \"search\" | \"dialog\" | \"alertdialog\" | \"separator\" | \"checkbox\" | \"radio\" | \"time\" | \"tree\" | \"alert\" | \"application\" | \"article\" | \"banner\" | \"blockquote\" | \"button\" | \"caption\" | \"cell\" | \"code\" | \"columnheader\" | \"combobox\" | \"complementary\" | \"contentinfo\" | \"definition\" | \"deletion\" | \"directory\" | \"document\" | \"emphasis\" | \"feed\" | \"figure\" | \"form\" | \"generic\" | \"grid\" | \"gridcell\" | \"group\" | \"heading\" | \"img\" | \"insertion\" | \"list\" | \"listbox\" | \"listitem\" | \"log\" | \"main\" | \"marquee\" | \"math\" | \"menu\" | \"menubar\" | \"menuitem\" | \"menuitemcheckbox\" | \"menuitemradio\" | \"meter\" | \"navigation\" | \"note\" | \"option\" | \"paragraph\" | \"progressbar\" | \"radiogroup\" | \"region\" | \"rowgroup\" | \"rowheader\" | \"scrollbar\" | \"searchbox\" | \"slider\" | \"spinbutton\" | \"status\" | \"strong\" | \"subscript\" | \"superscript\" | \"switch\" | \"tab\" | \"table\" | \"tablist\" | \"tabpanel\" | \"term\" | \"textbox\" | \"timer\" | \"toolbar\" | \"tooltip\" | \"treegrid\" | \"treeitem\""
     },
     {
       "id": "AccessibilityState",

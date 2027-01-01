@@ -1299,6 +1299,8 @@ static void process_event(XEvent *ev) {
         case ButtonPress: {
             if (ev->xbutton.button == Button1) {
                 hollow_platform_push_click(ev->xbutton.x, ev->xbutton.y);
+            } else if (ev->xbutton.button == Button3) {
+                hollow_platform_push_right_click(ev->xbutton.x, ev->xbutton.y);
             } else if (ev->xbutton.button == Button4) {
                 hollow_platform_push_scroll(ev->xbutton.x, ev->xbutton.y, 1);
             } else if (ev->xbutton.button == Button5) {

@@ -981,6 +981,10 @@ describe("window and lifecycle ABI declarations", () => {
     "hollow_poll_pick_result",
     "hollow_poll_appearance_event",
     "hollow_a11y_poll_action",
+    "hollow_has_right_click",
+    "hollow_get_right_click_x",
+    "hollow_get_right_click_y",
+    "hollow_clear_right_click",
   ];
 
   test("Core/hollow.h, the Bun FFI schema, the QuickJS bridge and every backend declare the new symbols", () => {

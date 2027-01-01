@@ -28,7 +28,7 @@ import {
 import { defaultTheme, resolveAccessibleTheme, themeCssVariables } from "./styling/theme";
 import { createErrorOverlayCommands, describeError } from "./error-overlay";
 import {
-  dispatchClick, dispatchKeyboard, dispatchMouseMove, dispatchMouseUp, dispatchScrollWheel,
+  dispatchClick, dispatchContextMenu, dispatchKeyboard, dispatchMouseMove, dispatchMouseUp, dispatchScrollWheel,
   dispatchWheelGesture,
   getActiveId, getFocusedId, getHoveredId, updateInteractionState,
 } from "./events";
@@ -1037,14 +1037,15 @@ export async function createWindow(
   const mouseMoved = native.hollow_has_mouse_move();
   const mouseDown = native.hollow_is_mouse_down();
   const hasClick = native.hollow_has_click();
+  const hasRightClick = typeof native.hollow_has_right_click === "function" && native.hollow_has_right_click();
   const hasScroll = native.hollow_has_scroll();
   const resized = native.hollow_consume_resized();
 
-  if (mouseMoved || hasClick || hasScroll || resized || (!mouseDown && wasMouseDown)) {
+  if (mouseMoved || hasClick || hasRightClick || hasScroll || resized || (!mouseDown && wasMouseDown)) {
     hadActivity = true;
   }
 
-  const [cw, ch] = (mouseMoved || hasClick || hasScroll || cursorDirty || (!mouseDown && wasMouseDown))
+  const [cw, ch] = (mouseMoved || hasClick || hasRightClick || hasScroll || cursorDirty || (!mouseDown && wasMouseDown))
     ? getClientSize()
     : [0, 0];
 
@@ -1097,6 +1098,18 @@ export async function createWindow(
       } else {
         dispatchClick(layout, x, y);
       }
+    });
+  }
+
+if (hasRightClick) {
+    const x = native.hollow_get_right_click_x();
+    const y = native.hollow_get_right_click_y();
+
+    native.hollow_clear_right_click();
+    cursorDirty = true;
+    runSafely(() => {
+      if (inspector?.enabled) return;
+      dispatchContextMenu(layout, x, y);
     });
   }
 

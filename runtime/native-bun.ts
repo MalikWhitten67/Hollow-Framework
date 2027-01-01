@@ -6,7 +6,7 @@ import type { HollowNative } from "./host";
 
 type Native = ReturnType<typeof dlopen<typeof SCHEMA>>;
 
-/** C ABI contract: keep these 129 symbols in sync with Core/hollow.h. */
+/** C ABI contract: keep these 133 symbols in sync with Core/hollow.h. */
 const SCHEMA = {
   hollow_css_reset: { args: [], returns: "void" },
   hollow_css_clear_stylesheets: { args: [], returns: "void" },
@@ -43,6 +43,10 @@ const SCHEMA = {
   hollow_get_click_x:         { args: [], returns: "i32" },
   hollow_get_click_y:         { args: [], returns: "i32" },
   hollow_clear_click:         { args: [], returns: "void" },
+  hollow_has_right_click:     { args: [], returns: "i32" },
+  hollow_get_right_click_x:   { args: [], returns: "i32" },
+  hollow_get_right_click_y:   { args: [], returns: "i32" },
+  hollow_clear_right_click:   { args: [], returns: "void" },
   hollow_dropped_commands:    { args: [], returns: "i32" },
   hollow_get_scale_factor:    { args: [], returns: "f32" },
   hollow_get_client_size:     { args: ["ptr","ptr"], returns: "void" },

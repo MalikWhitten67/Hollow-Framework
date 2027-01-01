@@ -161,9 +161,16 @@ export type {
   FormFieldContextValue, FormControlSemanticProps, ResolvedFormControl,
 } from "./form-context";
 
-// Overlays
-export { Dialog, DropdownMenu, Tooltip } from "./components/overlays";
-export type { DialogProps, DropdownMenuItem, DropdownMenuProps, TooltipProps } from "./components/overlays";
+// Overlays (dialogs, popovers, menus)
+export { Dialog, AlertDialog, Popover, Tooltip } from "./components/overlays";
+export type {
+  DialogProps, AlertDialogProps, PopoverProps, PopoverTriggerState, TooltipProps,
+} from "./components/overlays";
+export { DropdownMenu, ContextMenu, Menubar } from "./components/menus";
+export type {
+  MenuItem, MenuItemKind, DropdownMenuItem, DropdownMenuProps, ContextMenuProps,
+  MenubarMenu, MenubarProps,
+} from "./components/menus";
 
 // Navigation
 export { Tabs, TabsList, TabsTrigger, TabsContent, Accordion, Breadcrumb } from "./components/navigation";

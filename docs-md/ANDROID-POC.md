@@ -23,9 +23,9 @@ No WebView, no Bun on the device, no `bun:ffi` in the APK.
 | --- | --- | --- |
 | Demo app (TSX) | demo/app.tsx` | Header, gradient hero card, host-clock timer, tap panel, keyboard/IME status, library `Button` |
 | Bundle script | build/android/bundle.ts` | `bun run build:android` → build/android/app/src/main/assets/hollow-app.js` (single IIFE, ~92 KB) |
-| QuickJS host | `Core/quickjs/hollow_quickjs.{c,h}` | Platform-neutral embedder; installs `__hollowNative` (all 129 ABI calls) and `__hollowHost` (`platform`, `setTimeout`, `clearTimeout`, `log`, `now`, the Android asset/cache helpers `resolvePath`, `readFileBase64`, `writeCacheFile`, `deleteFile`, `clearCacheFiles`, the filesystem bridge `fsPaths`/`fsReadBase64`/`fsWriteBase64`/`fsStat`/`fsList`/`fsMkdir`/`fsRemove`/`fsRename`, the networking bridge `httpRequest` and the native-module bridge `callNative`; no storage backend, so `useStoredState`/`createSettings` stay in memory for the session) |
+| QuickJS host | `Core/quickjs/hollow_quickjs.{c,h}` | Platform-neutral embedder; installs `__hollowNative` (all 133 ABI calls) and `__hollowHost` (`platform`, `setTimeout`, `clearTimeout`, `log`, `now`, the Android asset/cache helpers `resolvePath`, `readFileBase64`, `writeCacheFile`, `deleteFile`, `clearCacheFiles`, the filesystem bridge `fsPaths`/`fsReadBase64`/`fsWriteBase64`/`fsStat`/`fsList`/`fsMkdir`/`fsRemove`/`fsRename`, the networking bridge `httpRequest` and the native-module bridge `callNative`; no storage backend, so `useStoredState`/`createSettings` stay in memory for the session) |
 | Vendored QuickJS | `Core/quickjs/vendor/` | QuickJS 2025-09-13 (17 files, unmodified apart from line endings) |
-| Android backend | `Core/android/android.c` | Software renderer straight into `ANativeWindow_lock` RGBA_8888 buffers: rect, gradient, roundrect (1px AA), text (5x7 bitmap fallback plus stb_truetype fonts with COLR/CPAL color and CBDT/CBLC bitmap emoji) with clip + ellipsis, PNG/JPEG/GIF/BMP/WebP image decoding through stb_image with a 12-entry path+mtime LRU cache, bilinear premultiplied-alpha sampling and clip/alpha support, affine transforms (inverse-mapped software rasterizer for rect, gradient, roundrect, text and images), rounded clipping with 1px antialiased coverage on untransformed and transformed draws, box shadows through a signed-distance software falloff (untransformed when the element is transformed); UTF-8 text measurement/rendering including non-ASCII when a font is registered; all 129 Hollow ABI symbols |
+| Android backend | `Core/android/android.c` | Software renderer straight into `ANativeWindow_lock` RGBA_8888 buffers: rect, gradient, roundrect (1px AA), text (5x7 bitmap fallback plus stb_truetype fonts with COLR/CPAL color and CBDT/CBLC bitmap emoji) with clip + ellipsis, PNG/JPEG/GIF/BMP/WebP image decoding through stb_image with a 12-entry path+mtime LRU cache, bilinear premultiplied-alpha sampling and clip/alpha support, affine transforms (inverse-mapped software rasterizer for rect, gradient, roundrect, text and images), rounded clipping with 1px antialiased coverage on untransformed and transformed draws, box shadows through a signed-distance software falloff (untransformed when the element is transformed); UTF-8 text measurement/rendering including non-ASCII when a font is registered; all 133 Hollow ABI symbols |
 | JNI adapter | `Core/android/android_jni.c` | `Java_com_vaderjs_hollow_HollowNative_*` exports; logs under tags `HollowJNI` / `HollowJS` |
 | CMake build | `Core/android/CMakeLists.txt` | Static `hollow_quickjs` + shared `hollow` (`libhollow.so`), linked against `liblog`, `libandroid` and `libm` |
 | Java shell | build/android/app/src/main/java/com/vaderjs/hollow/` | `MainActivity` (asset loading, `Choreographer` pump), `HollowView` (`SurfaceView`, touch, hardware keys, IME), `HollowNative` (JNI declarations) |
@@ -122,7 +122,7 @@ demo/app.tsx                 MainActivity.onCreate
 runtime/quickjs-api.ts → runtime/api.ts                 │  (inside libhollow.so)
   hooks, JSX, layout, paint, events                     ▼
        │  __hollowNative + __hollowHost       Core/quickjs/hollow_quickjs.c
-       └──────────────────────────────────────►  129 ABI calls + timer table
+       └──────────────────────────────────────►  133 ABI calls + timer table
                                                          │
                                                          ▼
                                               Core/android/android.c
@@ -172,7 +172,7 @@ Verified in this workspace (Linux):
   - `Core/android/android.c`, `Core/android/android_jni.c` and
     `Core/quickjs/hollow_quickjs.c` compile with zero warnings;
   - linking `libhollow_test.so` with `-Wl,--no-undefined` succeeds; all 69
-    `hollow_*` ABI symbols of that earlier build (now 129) from `Core/hollow.h` and all 10
+    `hollow_*` ABI symbols of that earlier build (now 133) from `Core/hollow.h` and all 10
     `Java_com_vaderjs_hollow_HollowNative_*` exports are defined, and nothing
     outside libc/libm is left undefined.
   - The NDK compile error `redefinition of 'hollow_get_scale_factor'` (and the
@@ -190,7 +190,7 @@ Verified in this workspace (Linux):
   `Core/android/android_jni.c`, `Core/linux/linux.c`, `Core/win32/windows.c`,
   `Core/macos/macos.m` (export list only), `Core/quickjs/hollow_quickjs.c` and
   `test/quickjs_stub_backend.c` were syntax/compile-checked; the Linux and stub
-  builds define all 129 `hollow_**` symbols. `Core/macos/macos.m` has not been
+  builds define all 133 `hollow_**` symbols. `Core/macos/macos.m` has not been
   compiled (no Cocoa SDK here). `bun test` (458 tests across 31 files) covers the
   JS side of appearance events, monitors, fs, fetch, native modules, the Back
   hook, the async picker, the soft keyboard and the QuickJS host bridges
@@ -261,7 +261,11 @@ Not verified here (no Android SDK/NDK/JDK in this workspace):
   (`hollow_pick_file_async`/`hollow_poll_pick_result`,
   `hollow_get_system_theme`/`hollow_poll_appearance_event`,
   `hollow_set_soft_keyboard`, `hollow_set_back_handler`, `hollow_list_monitors`,
-  `hollow_native_module_load`/`_call`/`_unload`): Android tracks the single
+  `hollow_native_module_load`/`_call`/`_unload`), and the right-click queue
+  additions took it to 133 (`hollow_has_right_click`,
+  `hollow_get_right_click_x`, `hollow_get_right_click_y`,
+  `hollow_clear_right_click`, shared in `hollow_core.c`; Android has no
+  right-click input source so the queue stays empty): Android tracks the single
   activity surface as one virtual window (additional `hollow_create_window_ex`
   windows share it and update metadata), maximize/minimize are no-ops, file
   drops are not delivered, and clipboard images use an in-process RGBA

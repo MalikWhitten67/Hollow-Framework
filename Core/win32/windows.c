@@ -1882,6 +1882,23 @@ static LRESULT CALLBACK window_proc(
         hollow_platform_push_mouse_up();
         return 0;
 
+    case WM_RBUTTONDOWN:
+    {
+        int x = (int)(short)LOWORD(lp);
+        int y = (int)(short)HIWORD(lp);
+
+        float s = hollow_platform_get_dpi_scale();
+
+        if (s <= 0.0f)
+            s = 1.0f;
+
+        hollow_platform_push_right_click(
+            (int)(x / s + 0.5f),
+            (int)(y / s + 0.5f));
+
+        return 0;
+    }
+
     case WM_MOUSEMOVE:
     {
         int x = (int)(short)LOWORD(lp);

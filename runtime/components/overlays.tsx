@@ -4,6 +4,13 @@ import { focusFirstInContainer, focusNodeById, getFocusedId, popFocusScope, push
 import { getLayoutTree } from "../refs";
 import { useTheme } from "../styling/theme";
 import { Button, type ButtonSize, type ButtonVariant } from "./primitives";
+import { MenuBackdrop } from "./menus";
+
+export { DropdownMenu, ContextMenu, Menubar } from "./menus";
+export type {
+  MenuItem, MenuItemKind, DropdownMenuItem, DropdownMenuProps, ContextMenuProps,
+  MenubarMenu, MenubarProps,
+} from "./menus";
 
 // ---------------------------------------------------------------------------
 // Dialog
@@ -23,6 +30,12 @@ export interface DialogProps {
   closeLabel?: string;
   showCloseButton?: boolean;
   closeOnBackdrop?: boolean;
+  /** Close on Escape (default true). */
+  closeOnEscape?: boolean;
+  /** ARIA role for the panel: "dialog" (default) or "alertdialog". */
+  role?: "dialog" | "alertdialog";
+  /** Initial focus target id inside the panel (defaults to the first focusable child). */
+  initialFocus?: string;
   width?: number;
   placement?: "center" | "top" | "bottom";
   id?: string;
@@ -78,8 +91,8 @@ function DialogCloseButton({ id, label, onClose }: { id: string; label: string; 
  */
 export function Dialog({
   open = false, onOpenChange, onClose, title, description, children, footer, actions,
-  closeLabel = "Close", showCloseButton = true, closeOnBackdrop = true, width = 340,
-  placement = "center", id, style, panelStyle, backdropStyle,
+  closeLabel = "Close", showCloseButton = true, closeOnBackdrop = true, closeOnEscape = true,
+  role = "dialog", initialFocus, width = 340, placement = "center", id, style, panelStyle, backdropStyle,
 }: DialogProps) {
   const generatedId = useId();
   const theme = useTheme();
@@ -96,18 +109,25 @@ export function Dialog({
     const nodes = getLayoutTree();
     restoreFocusRef.current = getFocusedId();
     pushFocusScope(panelId);
-    if (!focusFirstInContainer(nodes, panelId)) focusNodeById(nodes, panelId);
+    if (initialFocus && focusNodeById(nodes, initialFocus)) {
+      // The caller picked an explicit initial focus target.
+    } else if (!focusFirstInContainer(nodes, panelId)) {
+      focusNodeById(nodes, panelId);
+    }
     return () => {
       popFocusScope(panelId);
       const restore = restoreFocusRef.current;
       restoreFocusRef.current = null;
       if (restore) focusNodeById(getLayoutTree(), restore);
     };
-  }, [open, panelId]);
+  }, [open, panelId, initialFocus]);
   if (!open) return null;
   const close = () => {
     onOpenChange?.(false);
     onClose?.();
+  };
+  const handleEscape = (event: any) => {
+    if (closeOnEscape && event.key === "Escape") close();
   };
   const footerContent = footer !== undefined ? footer : actions;
   const justifyContent = placement === "top" ? "flex-start" : placement === "bottom" ? "flex-end" : "center";
@@ -117,7 +137,7 @@ export function Dialog({
       id={`${dialogId}-overlay`}
       role="presentation"
       onClick={closeOnBackdrop ? close : undefined}
-      onKeyDown={(event: any) => { if (event.key === "Escape") close(); }}
+      onKeyDown={handleEscape}
       style={{
         position: "absolute",
         left: 0,
@@ -136,13 +156,13 @@ export function Dialog({
     >
       <column
         id={panelId}
-        role="dialog"
+        role={role}
         aria-modal="true"
         aria-labelledby={title !== undefined ? titleId : undefined}
         aria-describedby={description !== undefined ? descriptionId : undefined}
         focusable
         tabIndex={-1}
-        onKeyDown={(event: any) => { if (event.key === "Escape") close(); }}
+        onKeyDown={handleEscape}
         onClick={() => { /* Keep panel clicks from reaching the backdrop. */ }}
         style={{
           width,
@@ -193,236 +213,265 @@ export function Dialog({
 }
 
 // ---------------------------------------------------------------------------
-// DropdownMenu
+// AlertDialog
 // ---------------------------------------------------------------------------
 
-export interface DropdownMenuItem {
-  label: HollowChild;
-  onSelect?: () => void;
-  disabled?: boolean;
-  shortcut?: HollowChild;
-  destructive?: boolean;
-}
-
-export interface DropdownMenuProps {
-  items: DropdownMenuItem[];
-  triggerLabel?: HollowChild;
-  triggerVariant?: ButtonVariant;
-  triggerSize?: ButtonSize;
-  triggerStyle?: Record<string, unknown>;
+export interface AlertDialogProps {
   open?: boolean;
-  defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
-  onSelect?: (item: DropdownMenuItem, index: number) => void;
-  align?: "start" | "end";
+  title?: HollowChild;
+  description?: HollowChild;
+  children?: HollowChild;
+  /** Confirm button label (default "Continue"). */
+  confirmLabel?: HollowChild;
+  /** Cancel button label (default "Cancel"). */
+  cancelLabel?: HollowChild;
+  onConfirm?: () => void;
+  /** Called when the dialog is dismissed with Escape, Cancel or (if enabled) the backdrop. */
+  onCancel?: () => void;
+  /** Style the confirm button as destructive. */
+  destructive?: boolean;
+  /** Hide the cancel button (single-action acknowledgement). Default true shows it. */
+  showCancel?: boolean;
+  confirmDisabled?: boolean;
   width?: number;
-  disabled?: boolean;
+  placement?: "center" | "top" | "bottom";
   id?: string;
   style?: Record<string, unknown>;
-  menuStyle?: Record<string, unknown>;
+  panelStyle?: Record<string, unknown>;
+  backdropStyle?: Record<string, unknown>;
 }
 
-function menuOffsetForSize(size: ButtonSize): number {
-  if (size === "xs") return 31;
-  if (size === "sm" || size === "icon-sm") return 35;
-  if (size === "lg" || size === "icon-lg") return 45;
-  return 40;
-}
-
-function DropdownMenuItemRow({
-  id,
-  item,
-  tabIndex,
-  onChoose,
-  onEscape,
-  onNavigate,
-}: {
-  id: string;
-  item: DropdownMenuItem;
-  tabIndex: number;
-  onChoose: () => void;
-  onEscape: () => void;
-  onNavigate: (key: string) => void;
-}) {
-  const theme = useTheme();
-  const colors = theme.colors;
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const active = !item.disabled && (hovered || focused);
-  const color = item.disabled
-    ? colors.mutedForeground
-    : item.destructive
-      ? colors.destructive
-      : colors.popoverForeground;
-
-  return (
-    <row
-      id={id}
-      role="menuitem"
-      aria-disabled={item.disabled}
-      focusable={!item.disabled}
-      tabIndex={item.disabled ? -1 : tabIndex}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onClick={item.disabled ? undefined : onChoose}
-      onKeyDown={(event: any) => {
-        if (item.disabled) return;
-        if (event.key === "Enter" || event.key === " ") onChoose();
-        else if (event.key === "Escape") onEscape();
-        else if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") onNavigate(event.key);
-      }}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 16,
-        paddingX: 8,
-        paddingY: 7,
-        borderRadius: 6,
-        background: active ? colors.muted : "transparent",
-        opacity: item.disabled ? 0.5 : 1,
-        cursor: item.disabled ? "default" : "pointer",
-      }}
+/**
+ * Confirmation dialog built on Dialog: role="alertdialog", no close (X)
+ * button, Escape/Cancel dismiss, initial focus on Cancel (or Confirm when the
+ * cancel button is hidden) and focus restored afterwards.
+ */
+export function AlertDialog({
+  open = false, onOpenChange, title, description, children, confirmLabel = "Continue",
+  cancelLabel = "Cancel", onConfirm, onCancel, destructive = false, showCancel = true,
+  confirmDisabled = false, width = 360, placement = "center", id, style, panelStyle, backdropStyle,
+}: AlertDialogProps) {
+  const generatedId = useId();
+  const dialogId = id ?? generatedId;
+  const cancel = () => {
+    onOpenChange?.(false);
+    onCancel?.();
+  };
+  const confirm = () => {
+    if (confirmDisabled) return;
+    onOpenChange?.(false);
+    onConfirm?.();
+  };
+  const confirmButton = (
+    <Button
+      id={`${dialogId}-confirm`}
+      variant={destructive ? "destructive" : "default"}
+      disabled={confirmDisabled}
+      onClick={confirm}
+      onKeyDown={(event: any) => { if (event.key === "Escape") cancel(); }}
     >
-      {typeof item.label === "string" || typeof item.label === "number" ? (
-        <text style={{ flex: 1, fontSize: 13, color }}>{item.label}</text>
-      ) : (
-        <box style={{ flex: 1 }}>{item.label}</box>
-      )}
-      {item.shortcut !== undefined ? (
-        <text style={{ flex: "none", fontSize: 11, color: colors.mutedForeground }}>{item.shortcut}</text>
-      ) : null}
-    </row>
+      {confirmLabel}
+    </Button>
+  );
+  const cancelButton = showCancel ? (
+    <Button
+      id={`${dialogId}-cancel`}
+      variant="outline"
+      onClick={cancel}
+      onKeyDown={(event: any) => { if (event.key === "Escape") cancel(); }}
+    >
+      {cancelLabel}
+    </Button>
+  ) : null;
+  return (
+    <Dialog
+      id={dialogId}
+      open={open}
+      role="alertdialog"
+      title={title}
+      description={description}
+      showCloseButton={false}
+      closeOnBackdrop={false}
+      initialFocus={showCancel ? `${dialogId}-cancel` : `${dialogId}-confirm`}
+      width={width}
+      placement={placement}
+      style={style}
+      panelStyle={panelStyle}
+      backdropStyle={backdropStyle}
+      onOpenChange={(next) => { if (!next) cancel(); }}
+      footer={
+        <row style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {cancelButton}
+          {confirmButton}
+        </row>
+      }
+    >
+      {children}
+    </Dialog>
   );
 }
 
-/** Button-triggered menu that floats below (or flips above) its trigger. */
-export function DropdownMenu({
-  items, triggerLabel, triggerVariant = "outline", triggerSize = "default", triggerStyle,
-  open, defaultOpen = false, onOpenChange, onSelect, align = "start", width = 196,
-  disabled = false, id, style, menuStyle,
-}: DropdownMenuProps) {
+// ---------------------------------------------------------------------------
+// Popover
+// ---------------------------------------------------------------------------
+
+export interface PopoverTriggerState {
+  open: boolean;
+  toggle: () => void;
+  close: () => void;
+}
+
+export interface PopoverProps {
+  /**
+   * Trigger element (cloned to add click/keyboard/aria wiring), a render
+   * function receiving the open state + toggle/close, or plain content that is
+   * wrapped in a focusable button-like row.
+   */
+  trigger: HollowChild | ((state: PopoverTriggerState) => HollowChild);
+  children?: HollowChild | ((close: () => void) => HollowChild);
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  align?: "start" | "end";
+  side?: "bottom" | "top";
+  width?: number;
+  /** Gap in px between the trigger and the panel (default 8). */
+  offset?: number;
+  disabled?: boolean;
+  closeOnOutsideClick?: boolean;
+  closeOnEscape?: boolean;
+  /** ARIA role for the panel (default "dialog"). */
+  role?: string;
+  /** Accessible label for the panel when it has no visible heading. */
+  label?: string;
+  id?: string;
+  style?: Record<string, unknown>;
+  triggerStyle?: Record<string, unknown>;
+  contentStyle?: Record<string, unknown>;
+}
+
+/**
+ * Non-modal floating panel anchored to a trigger. Clicking the trigger toggles
+ * it, clicking outside dismisses it, and Escape closes it while the trigger or
+ * any focusable panel content that handles Escape has focus.
+ */
+export function Popover({
+  trigger, children, open, defaultOpen = false, onOpenChange, align = "start",
+  side = "bottom", width = 240, offset = 8, disabled = false, closeOnOutsideClick = true,
+  closeOnEscape = true, role = "dialog", label, id, style, triggerStyle, contentStyle,
+}: PopoverProps) {
   const generatedId = useId();
   const theme = useTheme();
   const colors = theme.colors;
-  const menuId = id ?? generatedId;
-  const triggerId = `${menuId}-trigger`;
-  const menuNodeId = `${menuId}-menu`;
+  const popoverId = id ?? generatedId;
+  const contentId = `${popoverId}-content`;
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
-  const activeOpen = open ?? internalOpen;
-  const [rovingIndex, setRovingIndex] = useState(() => items.findIndex((item) => !item.disabled));
-  const pendingFocusRef = useRef(false);
+  const activeOpen = (open ?? internalOpen) && !disabled;
   const setOpen = (next: boolean) => {
     if (open === undefined) setInternalOpen(next);
     onOpenChange?.(next);
   };
-  const choose = (item: DropdownMenuItem, index: number) => {
-    if (item.disabled) return;
-    setOpen(false);
-    focusNodeById(getLayoutTree(), triggerId);
-    item.onSelect?.();
-    onSelect?.(item, index);
-  };
-  const enabledIndices = () => items.map((item, index) => (item.disabled ? -1 : index)).filter((index) => index >= 0);
-  const focusItem = (index: number) => {
-    if (index < 0 || index >= items.length || items[index].disabled) return;
-    setRovingIndex(index);
-    focusNodeById(getLayoutTree(), `${menuId}-item-${index}`);
-  };
-  const navigate = (from: number, key: string) => {
-    const enabled = enabledIndices();
-    if (enabled.length === 0) return;
-    let next: number;
-    if (key === "Home") next = enabled[0];
-    else if (key === "End") next = enabled[enabled.length - 1];
-    else {
-      const pos = enabled.indexOf(from);
-      const step = key === "ArrowDown" ? 1 : -1;
-      next = pos < 0 ? enabled[step > 0 ? 0 : enabled.length - 1] : enabled[(pos + step + enabled.length) % enabled.length];
-    }
-    focusItem(next);
-  };
-  useEffect(() => {
-    if (!activeOpen || disabled) {
-      pendingFocusRef.current = false;
-      return;
-    }
-    const enabled = enabledIndices();
-    if (enabled.length === 0) return;
-    const selected = enabled.includes(rovingIndex) ? rovingIndex : enabled[0];
-    if (!enabled.includes(rovingIndex)) setRovingIndex(selected);
-    if (pendingFocusRef.current) {
-      pendingFocusRef.current = false;
-      focusNodeById(getLayoutTree(), `${menuId}-item-${selected}`);
-    }
-  }, [activeOpen, disabled, menuId]);
+  const toggle = () => { if (!disabled) setOpen(!activeOpen); };
+  const close = () => setOpen(false);
 
-  return (
-    <column style={{ position: "relative", flexDirection: "column", alignSelf: "flex-start", ...(style ?? {}) }}>
-      <Button
-        id={triggerId}
-        variant={triggerVariant}
-        size={triggerSize}
-        disabled={disabled}
-        aria-haspopup="menu"
+  let triggerNode: HollowChild;
+  if (typeof trigger === "function") {
+    triggerNode = trigger({ open: activeOpen, toggle, close });
+  } else if (trigger && typeof trigger === "object" && !Array.isArray(trigger)) {
+    const element = trigger as HollowElement;
+    const props = element.props ?? {};
+    const originalClick = props.onClick as (() => void) | undefined;
+    const originalKeyDown = props.onKeyDown as ((event: any) => void) | undefined;
+    triggerNode = {
+      ...element,
+      props: {
+        ...props,
+        onClick: () => {
+          originalClick?.();
+          toggle();
+        },
+        onKeyDown: (event: any) => {
+          originalKeyDown?.(event);
+          if (closeOnEscape && event.key === "Escape" && activeOpen) close();
+        },
+        "aria-haspopup": props["aria-haspopup"] ?? role,
+        "aria-expanded": activeOpen,
+        "aria-controls": activeOpen ? contentId : undefined,
+      },
+    };
+  } else {
+    triggerNode = (
+      <box
+        id={`${popoverId}-trigger`}
+        role="button"
+        aria-haspopup={role}
         aria-expanded={activeOpen}
-        aria-controls={activeOpen ? menuNodeId : undefined}
-        onClick={() => setOpen(!activeOpen)}
+        aria-controls={activeOpen ? contentId : undefined}
+        focusable={!disabled}
+        tabIndex={disabled ? -1 : 0}
+        onClick={disabled ? undefined : toggle}
         onKeyDown={(event: any) => {
           if (disabled) return;
-          if (event.key === "Escape" && activeOpen) { setOpen(false); return; }
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            const enabled = enabledIndices();
-            if (!activeOpen) {
-              if (enabled.length > 0) setRovingIndex(event.key === "ArrowDown" ? enabled[0] : enabled[enabled.length - 1]);
-              pendingFocusRef.current = true;
-              setOpen(true);
-            } else if (enabled.length > 0) {
-              focusItem(event.key === "ArrowDown" ? enabled[0] : enabled[enabled.length - 1]);
-            }
-          }
+          if (event.key === "Enter" || event.key === " ") toggle();
+          else if (closeOnEscape && event.key === "Escape" && activeOpen) close();
         }}
-        style={triggerStyle}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingX: 8,
+          paddingY: 4,
+          borderRadius: 6,
+          ...(triggerStyle ?? {}),
+        }}
       >
-        {triggerLabel ?? "Menu"}
-      </Button>
-      {activeOpen && !disabled ? (
-        <column
-          id={menuNodeId}
-          role="menu"
-          aria-labelledby={triggerId}
-          style={{
-            position: "absolute",
-            ...(align === "end" ? { right: 0 } : { left: 0 }),
-            top: menuOffsetForSize(triggerSize),
-            width,
-            zIndex: 1200,
-            flexDirection: "column",
-            gap: 2,
-            padding: 4,
-            borderRadius: theme.radius.md,
-            background: colors.popover,
-            borderWidth: 1,
-            borderColor: colors.border,
-            boxShadow: "0 4px 16px rgba(0, 0, 0, 0.08)",
-            ...(menuStyle ?? {}),
-          }}
-        >
-          {items.map((item, index) => (
-            <DropdownMenuItemRow
-              key={index}
-              id={`${menuId}-item-${index}`}
-              item={item}
-              tabIndex={index === rovingIndex ? 0 : -1}
-              onChoose={() => choose(item, index)}
-              onEscape={() => { setOpen(false); focusNodeById(getLayoutTree(), triggerId); }}
-              onNavigate={(key) => navigate(index, key)}
-            />
-          ))}
-        </column>
+        {trigger}
+      </box>
+    );
+  }
+
+  const content = typeof children === "function" ? children(close) : children;
+  // A zero-height anchor placed at the trigger's edge gives the absolutely
+  // positioned panel its origin: after the trigger for side="bottom" (top:
+  // offset) and before the trigger for side="top" (bottom: offset).
+  const anchor = activeOpen ? (
+    <box style={{ position: "relative", flexDirection: "column", height: 0, flexShrink: 0 }}>
+      {closeOnOutsideClick ? (
+        <MenuBackdrop id={`${popoverId}-backdrop`} onDismiss={close} />
       ) : null}
+      <column
+        id={contentId}
+        role={role}
+        aria-label={label}
+        onKeyDown={(event: any) => {
+          if (closeOnEscape && event.key === "Escape") close();
+        }}
+        style={{
+          position: "absolute",
+          ...(align === "end" ? { right: 0 } : { left: 0 }),
+          ...(side === "top" ? { bottom: offset } : { top: offset }),
+          width,
+          zIndex: 1200,
+          flexDirection: "column",
+          gap: 8,
+          padding: 12,
+          borderRadius: theme.radius.md,
+          background: colors.popover,
+          borderWidth: 1,
+          borderColor: colors.border,
+          boxShadow: "0 4px 16px rgba(0, 0, 0, 0.08)",
+          ...(contentStyle ?? {}),
+        }}
+      >
+        {content}
+      </column>
+    </box>
+  ) : null;
+  return (
+    <column style={{ position: "relative", flexDirection: "column", alignSelf: "flex-start", ...(style ?? {}) }}>
+      {side === "top" ? anchor : null}
+      {triggerNode}
+      {side === "top" ? null : anchor}
     </column>
   );
 }

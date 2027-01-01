@@ -967,6 +967,10 @@ JS_I32_GETTER(js_has_click, hollow_has_click)
 JS_I32_GETTER(js_get_click_x, hollow_get_click_x)
 JS_I32_GETTER(js_get_click_y, hollow_get_click_y)
 JS_VOID_CALL(js_clear_click, hollow_clear_click)
+JS_I32_GETTER(js_has_right_click, hollow_has_right_click)
+JS_I32_GETTER(js_get_right_click_x, hollow_get_right_click_x)
+JS_I32_GETTER(js_get_right_click_y, hollow_get_right_click_y)
+JS_VOID_CALL(js_clear_right_click, hollow_clear_right_click)
 JS_I32_GETTER(js_is_mouse_down, hollow_is_mouse_down)
 JS_I32_GETTER(js_has_mouse_move, hollow_has_mouse_move)
 JS_I32_GETTER(js_get_mouse_x, hollow_get_mouse_x)
@@ -1854,6 +1858,10 @@ static void install_native(JSContext *ctx) {
     add_fn(ctx, native, "hollow_get_click_x", js_get_click_x, 0);
     add_fn(ctx, native, "hollow_get_click_y", js_get_click_y, 0);
     add_fn(ctx, native, "hollow_clear_click", js_clear_click, 0);
+    add_fn(ctx, native, "hollow_has_right_click", js_has_right_click, 0);
+    add_fn(ctx, native, "hollow_get_right_click_x", js_get_right_click_x, 0);
+    add_fn(ctx, native, "hollow_get_right_click_y", js_get_right_click_y, 0);
+    add_fn(ctx, native, "hollow_clear_right_click", js_clear_right_click, 0);
     add_fn(ctx, native, "hollow_is_mouse_down", js_is_mouse_down, 0);
     add_fn(ctx, native, "hollow_has_mouse_move", js_has_mouse_move, 0);
     add_fn(ctx, native, "hollow_get_mouse_x", js_get_mouse_x, 0);

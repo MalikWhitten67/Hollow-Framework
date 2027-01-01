@@ -13,13 +13,13 @@ Pages:
 | File | What it is |
 | --- | --- |
 | `index.html` | Overview: the "heroic blue ice" hero with the ice monolith, project facts (`size` / `abi` / `tests` tabs), features, category index and quick start. |
-| `components.html` | Searchable component reference: 53 entries in 10 categories with props, copyable examples and static mockups. Deep-link any entry with `components.html#<id>`. |
+| `components.html` | Searchable component reference: 57 entries in 10 categories with props, copyable examples and static mockups. Deep-link any entry with `components.html#<id>`. |
 | `api.html` | Generated TypeScript API reference: every value, type, interface and class exported from `@vaderjs/hollow` grouped by area. Deep-link an export with `api.html#<ExportName>` (for example `api.html#useState`) or a group with `api.html#group-forms`. |
 | `guides.html` | Built-in guides: 16 sections from getting started to packaging, including the inline Basecamp app and backend tabs. |
 | `examples.html` | Example apps gallery: the Atelier storefront first, then Notes and the Pulse dashboard, each with what it exercises, its run command and a link to its folder under `examples/`. |
 | `assets/styles.css` | Shared theme and all page styles. Dark ice theme is the default; the sun/moon button toggles the light palette and stores it in `localStorage` (`hollow-docs-theme`). |
 | `assets/site.js` | Theme toggle, mobile nav, copy buttons, tabs, category counts, component and API reference renderers, search, deep links, guide TOC scroll spy and the inline Basecamp app simulation. |
-| `assets/components-data.js` | Hand-maintained component reference data: `window.HOLLOW_CATEGORIES` (10) and `window.HOLLOW_COMPONENTS` (53). |
+| `assets/components-data.js` | Hand-maintained component reference data: `window.HOLLOW_CATEGORIES` (10) and `window.HOLLOW_COMPONENTS` (57). |
 | `assets/api-data.js` | Generated API data: `window.HOLLOW_API` with every export's kind, group, source module, JSDoc summary, signature, type text and members. Do not edit by hand. |
 
 ## How the pages work

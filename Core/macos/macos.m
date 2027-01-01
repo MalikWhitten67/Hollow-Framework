@@ -24,6 +24,7 @@ void hollow_platform_set_dpi_scale(float s);
 int hollow_platform_get_cursor_type(void);
 void hollow_platform_set_cursor_type(int t);
 void hollow_platform_push_click(int x, int y);
+void hollow_platform_push_right_click(int x, int y);
 void hollow_platform_push_mouse_move(int x, int y);
 void hollow_platform_push_mouse_up(void);
 void hollow_platform_push_scroll(int x, int y, int delta);
@@ -639,6 +640,14 @@ static void mac_push_text_codepoints(NSString *chars, int modifiers) {
     NSPoint p = [self mac_eventPoint:event];
     CGFloat s = record->scale > 0.0f ? (CGFloat)record->scale : 1.0;
     hollow_platform_push_click((int)lround(p.x * s), (int)lround(p.y * s));
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    if (self.window) [self.window makeFirstResponder:self];
+    if (!record) return;
+    NSPoint p = [self mac_eventPoint:event];
+    CGFloat s = record->scale > 0.0f ? (CGFloat)record->scale : 1.0;
+    hollow_platform_push_right_click((int)lround(p.x * s), (int)lround(p.y * s));
 }
 
 - (void)mouseUp:(NSEvent *)event {

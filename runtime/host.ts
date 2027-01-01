@@ -136,6 +136,10 @@ export interface HollowNative {
   hollow_get_click_x(): number;
   hollow_get_click_y(): number;
   hollow_clear_click(): void;
+  hollow_has_right_click(): number;
+  hollow_get_right_click_x(): number;
+  hollow_get_right_click_y(): number;
+  hollow_clear_right_click(): void;
   hollow_is_mouse_down(): number;
   hollow_has_mouse_move(): number;
   hollow_get_mouse_x(): number;

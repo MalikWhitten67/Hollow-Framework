@@ -56,6 +56,7 @@ static int clip_x = 0, clip_y = 0, clip_w = 0, clip_h = 0;
 static int clip_radius = 0;
 
 static int click_pending = 0, click_x = 0, click_y = 0;
+static int right_click_pending = 0, right_click_x = 0, right_click_y = 0;
 static int mouse_down = 0, mouse_move_pending = 0, mouse_x = 0, mouse_y = 0;
 static int scroll_pending = 0, scroll_delta = 0, scroll_x = 0, scroll_y = 0;
 static int resized_flag = 0;
@@ -72,6 +73,9 @@ void hollow_platform_set_cursor_type(int t) { cursor_type = t; }
 
 void hollow_platform_push_click(int x, int y) {
     click_x = x; click_y = y; click_pending = 1; mouse_down = 1;
+}
+void hollow_platform_push_right_click(int x, int y) {
+    right_click_x = x; right_click_y = y; right_click_pending = 1;
 }
 void hollow_platform_push_mouse_move(int x, int y) {
     mouse_x = x; mouse_y = y; mouse_move_pending = 1;
@@ -288,6 +292,11 @@ HOLLOW_EXPORT int hollow_has_click(void) { return click_pending; }
 HOLLOW_EXPORT int hollow_get_click_x(void) { return (int)(click_x / dpi_scale + 0.5f); }
 HOLLOW_EXPORT int hollow_get_click_y(void) { return (int)(click_y / dpi_scale + 0.5f); }
 HOLLOW_EXPORT void hollow_clear_click(void) { click_pending = 0; }
+
+HOLLOW_EXPORT int hollow_has_right_click(void) { return right_click_pending; }
+HOLLOW_EXPORT int hollow_get_right_click_x(void) { return (int)(right_click_x / dpi_scale + 0.5f); }
+HOLLOW_EXPORT int hollow_get_right_click_y(void) { return (int)(right_click_y / dpi_scale + 0.5f); }
+HOLLOW_EXPORT void hollow_clear_right_click(void) { right_click_pending = 0; }
 
 HOLLOW_EXPORT int hollow_is_mouse_down(void) { return mouse_down; }
 HOLLOW_EXPORT int hollow_has_mouse_move(void) { return mouse_move_pending; }

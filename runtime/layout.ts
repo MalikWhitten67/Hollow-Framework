@@ -185,6 +185,8 @@ export interface LayoutNode {
   onMouseDown?: (x: number, y: number, absX: number, absY: number) => void;
   /** Local x/y inside the node, plus the absolute window coordinates of the pointer. */
   onMouseMove?: (x: number, y: number, absX: number, absY: number) => void;
+  /** Local x/y inside the node, plus absolute window coordinates, for right-click (context menu). */
+  onContextMenu?: (x: number, y: number, absX: number, absY: number) => void;
   onMouseUp?: () => void;
   /** Mouse-wheel / trackpad scroll over this node; return true to consume it (gestures). */
   onWheel?: (delta: number, absX: number, absY: number) => boolean | void;
@@ -1277,6 +1279,14 @@ function calculateNode(
       textDirection, whiteSpace, rawTextAlign,
       fontFamily, fontWeight
     );
+    if (
+      top === undefined && bottom !== undefined && height === undefined &&
+      typeof childStyle.height !== "number" && positioned.height > 0
+    ) {
+      // CSS `bottom` anchors an auto-height box by its bottom edge; the first
+      // pass placed its top edge there, so lift it by its laid-out height.
+      shiftNodeY(positioned, -positioned.height);
+    }
     if (isOverlayNode(positioned)) positioned.overlayAnchorTop = top;
     children.push(positioned);
   }
@@ -1409,6 +1419,7 @@ function calculateNode(
         ? (node.props.onClick as () => void)
         : undefined,
     onMouseDown: typeof node.props.onMouseDown === "function" ? (node.props.onMouseDown as (x: number, y: number, absX: number, absY: number) => void) : undefined,
+    onContextMenu: typeof node.props.onContextMenu === "function" ? (node.props.onContextMenu as (x: number, y: number, absX: number, absY: number) => void) : undefined,
     onMouseMove: typeof node.props.onMouseMove === "function" ? (node.props.onMouseMove as (x: number, y: number, absX: number, absY: number) => void) : undefined,
     onMouseUp: typeof node.props.onMouseUp === "function" ? (node.props.onMouseUp as () => void) : undefined,
     onWheel: typeof node.props.onWheel === "function" ? (node.props.onWheel as (delta: number, absX: number, absY: number) => boolean | void) : undefined,

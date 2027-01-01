@@ -308,6 +308,18 @@ export function dispatchClick(nodes: LayoutNode[], x: number, y: number): boolea
   target.onMouseDown?.(x - target.x, y - hit.screenY, x, y);
   target.onClick?.(); return true;
 }
+/**
+ * Dispatches a secondary (right) click to the innermost node with an
+ * onContextMenu handler under the pointer. The local coordinates are relative
+ * to that node; focus is left untouched.
+ */
+export function dispatchContextMenu(nodes: LayoutNode[], x: number, y: number): boolean {
+  if (isDragging()) return false;
+  const hit = findHitNode(nodes, x, y, getScrollY(), undefined, (node) => typeof node.onContextMenu === "function");
+  if (!hit) return false;
+  hit.node.onContextMenu?.(x - hit.node.x, y - hit.screenY, x, y);
+  return true;
+}
 function findKeyboardTarget(nodes: LayoutNode[], event: HollowInputEvent): LayoutNode | null {
   for (const node of nodes) {
     if ((event.type === "keydown" && node.onKeyDown) || (event.type === "keyup" && node.onKeyUp) || (event.type === "textinput" && node.onTextInput)) return node;

@@ -26,7 +26,7 @@ window.HOLLOW_CATEGORIES = [
   { id: "layout", name: "Layout & containers", blurb: "Columns, rows, text, scrolling lists and resizable panes." },
   { id: "primitives", name: "Primitives", blurb: "Buttons, badges, cards, alerts, avatars and styled text inputs." },
   { id: "forms", name: "Forms & inputs", blurb: "Form controls, validation with useForm, and semantic fields." },
-  { id: "overlays", name: "Overlays", blurb: "Dialogs, dropdown menus and tooltips that float above content." },
+  { id: "overlays", name: "Overlays", blurb: "Dialogs, alert dialogs, popovers, dropdown/context menus, menubars and tooltips that float above content." },
   { id: "navigation", name: "Navigation", blurb: "Tabs, accordions, breadcrumbs and an in-app router." },
   { id: "data", name: "Data display", blurb: "Tables and data grids with aligned columns and row selection." },
   { id: "pickers", name: "Pickers", blurb: "Calendar, date picker and date-time picker." },
@@ -1013,10 +1013,13 @@ export function SignupForm() {
       { name: "footer / actions", type: "HollowChild", default: "-", description: "Action row at the bottom (actions is an alias)." },
       { name: "showCloseButton", type: "boolean", default: "true", description: "Shows the X button." },
       { name: "closeOnBackdrop", type: "boolean", default: "true", description: "Close when the backdrop is clicked." },
+      { name: "closeOnEscape", type: "boolean", default: "true", description: "Close on Escape while focus is inside the dialog." },
       { name: "closeLabel", type: "string", default: "\"Close\"", description: "Accessible label for the close button." },
+      { name: "role", type: "\"dialog\" | \"alertdialog\"", default: "\"dialog\"", description: "ARIA role for the panel." },
+      { name: "initialFocus", type: "string", default: "first focusable", description: "Id of the element to focus when the dialog opens." },
       { name: "placement", type: "\"center\" | \"top\" | \"bottom\"", default: "\"center\"", description: "Vertical placement of the panel." },
-      { name: "width", type: "number", default: "420", description: "Panel width in pixels." },
-      { name: "id / style", type: "string / style", default: "generated", description: "Id and style overrides." },
+      { name: "width", type: "number", default: "340", description: "Panel width in pixels." },
+      { name: "id / style / panelStyle / backdropStyle", type: "string / style", default: "generated", description: "Id and style overrides." },
     ],
     example: `const [open, setOpen] = useState(false);
 
@@ -1044,7 +1047,7 @@ export function SignupForm() {
     notes: [
       "The backdrop uses the theme's translucent <code>overlay</code> token (<code>rgba(0, 0, 0, 0.5)</code> in light and dark), painted through native ARGB so the page shows through dimmed. Override <code>overlay</code> or pass <code>backdropStyle</code> for a custom scrim.",
       "Mount the Dialog as a root sibling of your main column: <code>demo/app.tsx</code> renders it next to the scrolling content column.",
-      "While open, focus stays in the dialog; Escape and a backdrop click close it unless disabled.",
+      "While open, focus stays in the dialog; Escape and a backdrop click close it unless disabled. <code>closeOnEscape={false}</code> ignores Escape and <code>initialFocus</code> picks an explicit first target id.",
     ],
   },
   {
@@ -1055,15 +1058,16 @@ export function SignupForm() {
     summary: "A trigger button that opens a floating menu of items with optional shortcuts and destructive styling.",
     imports: ["DropdownMenu"],
     props: [
-      { name: "items", type: "DropdownMenuItem[]", default: "-", description: "{ label, onSelect?, disabled?, shortcut?, destructive? } (required)." },
+      { name: "items", type: "MenuItem[]", default: "-", description: "{ label?, kind? (\"item\" | \"separator\" | \"label\" | \"checkbox\" | \"radio\"), onSelect?, disabled?, shortcut?, destructive?, icon?, checked?, onCheckedChange? } (required)." },
       { name: "triggerLabel", type: "HollowChild", default: "\"Menu\"", description: "Trigger button content." },
       { name: "triggerVariant / triggerSize / triggerStyle", type: "Button style props", default: "\"outline\" / \"default\"", description: "How the trigger button is styled." },
       { name: "open / defaultOpen", type: "boolean", default: "- / false", description: "Controlled or initial open state." },
       { name: "onOpenChange", type: "(open: boolean) => void", default: "-", description: "Called when the menu opens or closes." },
       { name: "onSelect", type: "(item: DropdownMenuItem, index: number) => void", default: "-", description: "Called for any selected item (after its own onSelect)." },
       { name: "align", type: "\"start\" | \"end\"", default: "\"start\"", description: "Which edge of the trigger the menu aligns to." },
-      { name: "width", type: "number", default: "200", description: "Menu width in pixels." },
+      { name: "width", type: "number", default: "196", description: "Menu width in pixels." },
       { name: "disabled", type: "boolean", default: "false", description: "Disables the trigger." },
+      { name: "closeOnOutsideClick", type: "boolean", default: "true", description: "Dismiss when a click lands outside the menu (full-window backdrop)." },
       { name: "menuStyle / style / id", type: "-", default: "-", description: "Style overrides for the menu and wrapper." },
     ],
     example: `<DropdownMenu
@@ -1086,10 +1090,182 @@ export function SignupForm() {
   </div>
 </div>`,
     notes: [
-      "Items with <code>disabled: true</code> are skipped by keyboard navigation; selecting an item closes the menu first, then runs its handlers.",
+      "Items support <code>kind: \"separator\"</code>, <code>\"label\"</code>, <code>\"checkbox\"</code> and <code>\"radio\"</code> (with <code>checked</code> and <code>onCheckedChange</code>) in addition to normal items, plus an optional leading <code>icon</code>. Separators, labels and disabled items are skipped by keyboard navigation; selecting an item closes the menu first, then runs its handlers.",
+      "Checkable items expose <code>menuitemcheckbox</code>/<code>menuitemradio</code> roles and <code>aria-checked</code>. Clicking outside dismisses through the shared backdrop unless <code>closeOnOutsideClick={false}</code>.",
     ],
   },
   {
+    id: "alert-dialog",
+    name: "AlertDialog",
+    kind: "component",
+    category: "overlays",
+    summary: "A confirmation modal built on Dialog: role=\"alertdialog\", no close (X) button, Cancel/Confirm actions, initial focus on Cancel and focus restored afterwards.",
+    imports: ["AlertDialog"],
+    props: [
+      { name: "open", type: "boolean", default: "-", description: "Controlled visibility." },
+      { name: "onOpenChange", type: "(open: boolean) => void", default: "-", description: "Called with false when the dialog is dismissed or confirmed." },
+      { name: "title / description / children", type: "HollowChild", default: "-", description: "Header and body content." },
+      { name: "confirmLabel / cancelLabel", type: "HollowChild", default: "\"Continue\" / \"Cancel\"", description: "Button labels." },
+      { name: "onConfirm / onCancel", type: "() => void", default: "-", description: "Runs after the dialog closes." },
+      { name: "destructive", type: "boolean", default: "false", description: "Styles the confirm button as destructive." },
+      { name: "showCancel", type: "boolean", default: "true", description: "Hide Cancel for a single-action acknowledgement." },
+      { name: "confirmDisabled", type: "boolean", default: "false", description: "Disables the confirm button." },
+      { name: "width / placement", type: "number / \"center\" | \"top\" | \"bottom\"", default: "360 / \"center\"", description: "Panel size and placement." },
+      { name: "id / style / panelStyle / backdropStyle", type: "-", default: "generated", description: "Id and style overrides." },
+    ],
+    example: `<AlertDialog
+  open={confirmOpen}
+  onOpenChange={setConfirmOpen}
+  title="Delete workspace?"
+  description="All projects and files in this workspace will be removed."
+  confirmLabel="Delete"
+  destructive
+  onConfirm={() => deleteWorkspace()}
+  onCancel={() => trackDismiss()}
+/>`,
+    preview: `<div class="pv-dialog">
+  <div class="pv-dialog-title">Delete workspace?</div>
+  <div class="pv-dialog-desc">All projects and files in this workspace will be removed.</div>
+  <div class="pv-dialog-actions">
+    <span class="pv-btn outline sm">Cancel</span>
+    <span class="pv-btn destructive sm">Delete</span>
+  </div>
+</div>`,
+    notes: [
+      "Built on <code>Dialog</code> with <code>role=\"alertdialog\"</code>, <code>showCloseButton={false}</code> and <code>closeOnBackdrop={false}</code>, so the backdrop and X button never dismiss it; Escape, Cancel and Confirm do.",
+      "Initial focus lands on Cancel (or Confirm when <code>showCancel={false}</code>), and the previously focused element is restored once the dialog closes.",
+    ],
+  },
+  {
+    id: "popover",
+    name: "Popover",
+    kind: "component",
+    category: "overlays",
+    summary: "A non-modal floating panel anchored to a trigger. Clicking the trigger toggles it; outside clicks and Escape dismiss it.",
+    imports: ["Popover"],
+    props: [
+      { name: "trigger", type: "HollowChild | (state: PopoverTriggerState) => HollowChild", default: "-", description: "Trigger element (cloned to add click/keyboard/aria wiring), render function receiving { open, toggle, close }, or plain content wrapped in a focusable button-like row (required)." },
+      { name: "children", type: "HollowChild | (close: () => void) => HollowChild", default: "-", description: "Panel content, optionally a render function to close the panel." },
+      { name: "open / defaultOpen", type: "boolean", default: "- / false", description: "Controlled or initial open state." },
+      { name: "onOpenChange", type: "(open: boolean) => void", default: "-", description: "Called when the popover opens or closes." },
+      { name: "side", type: "\"bottom\" | \"top\"", default: "\"bottom\"", description: "Which side of the trigger the panel opens on." },
+      { name: "align", type: "\"start\" | \"end\"", default: "\"start\"", description: "Horizontal alignment against the trigger." },
+      { name: "offset", type: "number", default: "8", description: "Gap in pixels between trigger and panel." },
+      { name: "width", type: "number", default: "240", description: "Panel width in pixels." },
+      { name: "disabled / closeOnOutsideClick / closeOnEscape", type: "boolean", default: "false / true / true", description: "Disable the trigger, outside-click dismissal or Escape." },
+      { name: "role / label", type: "string", default: "\"dialog\" / -", description: "ARIA role and accessible name for the panel." },
+      { name: "id / style / triggerStyle / contentStyle", type: "-", default: "generated", description: "Id and style overrides." },
+    ],
+    example: `<Popover
+  trigger={<Button variant="outline">Filters</Button>}
+  label="Filters"
+  width={260}
+>
+  {(close) => (
+    <Column gap={8}>
+      <Switch checked={onlyMine} onChange={setOnlyMine} label="Only mine" />
+      <Button size="sm" onClick={close}>Done</Button>
+    </Column>
+  )}
+</Popover>`,
+    preview: `<div style="display:flex;flex-direction:column;gap:8px;width:230px;font-family:var(--font-sans)">
+  <span class="pv-btn outline sm" style="align-self:flex-start">Filters</span>
+  <div style="border:1px solid #e5e5e5;border-radius:9px;background:#fff;padding:11px;box-shadow:0 10px 24px -14px rgba(0,0,0,.3);font-size:.78rem;color:#0a0a0a">Status: all &middot; <span style="color:#737373">Updated today</span></div>
+</div>`,
+    notes: [
+      "The trigger clone keeps its own <code>onClick</code>/<code>onKeyDown</code> handlers and adds <code>aria-haspopup</code>, <code>aria-expanded</code> and <code>aria-controls</code>.",
+      "The panel floats above a full-window backdrop, so clicking anywhere outside dismisses it. Escape closes it while the trigger or the panel has focus.",
+    ],
+  },
+  {
+    id: "context-menu",
+    name: "ContextMenu",
+    kind: "component",
+    category: "overlays",
+    summary: "A right-click menu: wrap any area, and right-clicking it opens a floating menu at the pointer with the shared MenuItem model.",
+    imports: ["ContextMenu"],
+    props: [
+      { name: "items", type: "MenuItem[]", default: "-", description: "Menu entries: item, separator, label, checkbox or radio (required)." },
+      { name: "children", type: "HollowChild", default: "-", description: "The right-click area content." },
+      { name: "disabled", type: "boolean", default: "false", description: "Ignore right-clicks on the area." },
+      { name: "open / onOpenChange", type: "boolean / (open: boolean) => void", default: "-", description: "Controlled open state." },
+      { name: "onSelect", type: "(item: MenuItem, index: number) => void", default: "-", description: "Called for any chosen item (after its own onSelect)." },
+      { name: "position", type: "{ x: number; y: number }", default: "pointer", description: "Controlled top-left position in wrapper-local coordinates." },
+      { name: "width", type: "number", default: "196", description: "Menu width in pixels." },
+      { name: "style / menuStyle / id", type: "-", default: "generated", description: "Wrapper/menu style overrides and id prefix." },
+    ],
+    example: `<ContextMenu
+  items={[
+    { label: "Rename", shortcut: "F2", onSelect: () => rename(file) },
+    { kind: "separator" },
+    { label: "Show hidden files", kind: "checkbox", checked: hidden, onCheckedChange: setHidden },
+    { label: "Delete", destructive: true, onSelect: () => remove(file) },
+  ]}
+  style={{ flex: 1 }}
+>
+  <FileList files={files} />
+</ContextMenu>`,
+    preview: `<div style="display:flex;flex-direction:column;gap:6px;width:210px;font-family:var(--font-sans);font-size:.82rem">
+  <div style="border:1px dashed #c4c4c4;border-radius:8px;padding:9px 11px;color:#525252;background:#fafafa">Right-click area</div>
+  <div style="border:1px solid #e5e5e5;border-radius:9px;background:#fff;padding:4px;box-shadow:0 10px 24px -14px rgba(0,0,0,.3);display:flex;flex-direction:column;gap:1px;width:170px">
+    <span style="display:flex;justify-content:space-between;padding:6px 9px;color:#0a0a0a">Rename <span style="color:#737373;font-family:var(--font-mono);font-size:.68rem">F2</span></span>
+    <span style="height:1px;background:#e5e5e5;margin:3px 4px"></span>
+    <span style="padding:6px 9px;color:#e7000b">Delete</span>
+  </div>
+</div>`,
+    notes: [
+      "Right-clicks travel through the native right-click queue (<code>hollow_has_right_click</code>, <code>hollow_get_right_click_x</code>, <code>hollow_get_right_click_y</code>, <code>hollow_clear_right_click</code>) into any node's <code>onContextMenu(localX, localY, absX, absY)</code> handler, so custom context areas work without this component too.",
+      "The menu opens at the pointer, focuses its first actionable entry, and restores the previously focused control when an item is chosen, Escape is pressed or the backdrop is clicked.",
+    ],
+  },
+  {
+    id: "menubar",
+    name: "Menubar",
+    kind: "component",
+    category: "overlays",
+    summary: "A horizontal application menu bar (File / Edit / View ...) whose triggers open floating menus with full arrow-key navigation between menus.",
+    imports: ["Menubar"],
+    props: [
+      { name: "menus", type: "MenubarMenu[]", default: "-", description: "{ label, items, disabled?, width? }[] where items use the MenuItem model (required)." },
+      { name: "open / defaultOpen", type: "number | null", default: "- / null", description: "Controlled index of the open menu (null = all closed) or the initial one." },
+      { name: "onOpenChange", type: "(index: number | null) => void", default: "-", description: "Called when a menu opens or closes." },
+      { name: "onSelect", type: "(item: MenuItem, menuIndex: number, itemIndex: number) => void", default: "-", description: "Called for any chosen item." },
+      { name: "width", type: "number", default: "196", description: "Default dropdown width (a menu's own width wins)." },
+      { name: "closeOnOutsideClick", type: "boolean", default: "true", description: "Dismiss when a click lands outside the menubar." },
+      { name: "style / menuStyle / id", type: "-", default: "generated", description: "Style overrides and id prefix." },
+    ],
+    example: `<Menubar
+  menus={[
+    { label: "File", items: [
+      { label: "New", shortcut: "Ctrl+N", onSelect: () => newFile() },
+      { label: "Open", shortcut: "Ctrl+O", onSelect: () => openFile() },
+      { kind: "separator" },
+      { label: "Quit", onSelect: () => quit() },
+    ] },
+    { label: "Edit", items: [
+      { label: "Undo", shortcut: "Ctrl+Z", disabled: true },
+      { label: "Redo", shortcut: "Ctrl+Y", disabled: true },
+    ] },
+  ]}
+/>`,
+    preview: `<div style="display:flex;flex-direction:column;gap:6px;font-family:var(--font-sans);font-size:.82rem;width:230px">
+  <div style="display:flex;gap:2px;border-bottom:1px solid #e5e5e5;padding-bottom:4px">
+    <span style="padding:4px 9px;border-radius:6px;background:#f5f5f5;color:#0a0a0a;font-weight:600">File</span>
+    <span style="padding:4px 9px;border-radius:6px;color:#525252">Edit</span>
+    <span style="padding:4px 9px;border-radius:6px;color:#525252">View</span>
+  </div>
+  <div style="border:1px solid #e5e5e5;border-radius:9px;background:#fff;padding:4px;box-shadow:0 10px 24px -14px rgba(0,0,0,.3);display:flex;flex-direction:column;gap:1px;width:170px">
+    <span style="display:flex;justify-content:space-between;padding:6px 9px;color:#0a0a0a">New <span style="color:#737373;font-family:var(--font-mono);font-size:.68rem">Ctrl+N</span></span>
+    <span style="display:flex;justify-content:space-between;padding:6px 9px;color:#0a0a0a">Open <span style="color:#737373;font-family:var(--font-mono);font-size:.68rem">Ctrl+O</span></span>
+    <span style="height:1px;background:#e5e5e5;margin:3px 4px"></span>
+    <span style="padding:6px 9px;color:#0a0a0a">Quit</span>
+  </div>
+</div>`,
+    notes: [
+      "Exposes <code>role=\"menubar\"</code> with <code>role=\"menuitem\"</code> triggers that carry <code>aria-haspopup=\"menu\"</code>, <code>aria-expanded</code> and <code>aria-controls</code>. <code>ArrowDown</code>/<code>ArrowUp</code> open and enter a menu (first/last actionable item), <code>ArrowLeft</code>/<code>ArrowRight</code> move between triggers or between open menus, and Escape closes with focus restored to the owning trigger.",
+      "Keyboard navigation skips disabled triggers, disabled items, separators and labels. Checkbox and radio entries toggle through <code>onCheckedChange</code> and report <code>aria-checked</code>.",
+    ],
+  },  {
     id: "tooltip",
     name: "Tooltip",
     kind: "component",
