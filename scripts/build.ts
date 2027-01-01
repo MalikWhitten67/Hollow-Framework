@@ -572,6 +572,10 @@ function buildNativeLibrary(target: DesktopTarget, arch: string): string {
       "-O2",
       "-std=gnu11",
       "-static-libgcc",
+      // Static-link MinGW runtime pieces (libgcc and libwinpthread) so hollow.dll
+      // loads without the MinGW bin folder on PATH - otherwise dlopen fails with
+      // error 126 when libwinpthread-1.dll cannot be found.
+      "-static",
       join(frameworkRoot, "Core", "win32", "windows.c"),
       "-o",
       output,
