@@ -474,6 +474,7 @@ export function renderApiPage(data: ApiReferenceData): string {
   lines.push('      <a class="nav-link" href="index.html">overview</a>');
   lines.push('      <a class="nav-link" href="components.html">components</a>');
   lines.push('      <a class="nav-link" href="guides.html">guides</a>');
+  lines.push('      <a class="nav-link" href="examples.html">examples</a>');
   lines.push('      <a class="nav-link" href="api.html" aria-current="page">api</a>');
   lines.push("    </nav>");
   lines.push('    <div class="nav-actions">');
@@ -555,6 +556,7 @@ export function renderApiPage(data: ApiReferenceData): string {
   lines.push('          <a href="components.html">Component reference</a>');
   lines.push('          <a href="api.html">API reference</a>');
   lines.push('          <a href="guides.html">Guides</a>');
+  lines.push('          <a href="examples.html">Examples</a>');
   lines.push("        </div>");
   lines.push('        <div class="footer-col">');
   lines.push("          <h4>Repository</h4>");

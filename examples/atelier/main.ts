@@ -1,5 +1,5 @@
-import { createWindow } from "../index";
-import AtelierApp, { SHOP_STYLESHEET } from "./shop-app";
+import { createWindow } from "../../index";
+import AtelierApp, { SHOP_STYLESHEET } from "./app";
 
 const win = await createWindow(() => AtelierApp(), {
   width: 1260,

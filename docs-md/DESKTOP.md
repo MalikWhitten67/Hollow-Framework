@@ -334,7 +334,7 @@ path; switch the default in `scripts/build.ts` if you prefer AOT.
 
 Other things to run:
 
-- `bun run test/shop-main.ts` — the full Atelier storefront (1260×800).
+- `bun run examples/atelier/main.ts` — the full Atelier storefront (1260×800); `examples/notes/main.ts` and `examples/dashboard/main.ts` open the two smaller gallery examples.
 - `bun run test:all` — typecheck plus the 19 unit tests. These use a stub
   backend and do not need the native library.
 - `HOLLOW_LIB=/path/to/library bun run demo` — load a specific library file.

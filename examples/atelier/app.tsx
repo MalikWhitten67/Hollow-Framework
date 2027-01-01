@@ -6,13 +6,13 @@ import {
   useReducer,
   useRef,
   useState,
-} from "../runtime/hooks";
-import { Card } from "../runtime/components/primitives";
-import { Checkbox, RadioGroup, Select, Switch } from "../runtime/components/forms";
-import { Divider } from "../runtime/components/Divider";
-import { TextArea } from "../runtime/components/TextArea";
-import { TextInput } from "../runtime/components/TextInput";
-import { readClipboardText, writeClipboardText } from "../runtime/clipboard";
+} from "../../runtime/hooks";
+import { Card } from "../../runtime/components/primitives";
+import { Checkbox, RadioGroup, Select, Switch } from "../../runtime/components/forms";
+import { Divider } from "../../runtime/components/Divider";
+import { TextArea } from "../../runtime/components/TextArea";
+import { TextInput } from "../../runtime/components/TextInput";
+import { readClipboardText, writeClipboardText } from "../../runtime/clipboard";
 import {
   CATEGORIES,
   GIFT_WRAP_FEE,
@@ -31,7 +31,7 @@ import {
   type OrderRecord,
   type Product,
   type ShippingMethod,
-} from "./shop-data";
+} from "./data";
 import {
   AMAZON_THEME,
   Badge,
@@ -42,7 +42,7 @@ import {
   StoreThemeContext,
   SubNavPill,
   useTheme,
-} from "./shop-components";
+} from "./components";
 
 export type ShopView =
   | "shop"

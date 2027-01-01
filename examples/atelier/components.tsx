@@ -1,6 +1,6 @@
-import { createContext } from "../runtime/jsx-runtime";
-import { useContext } from "../runtime/hooks";
-import type { ArtKind } from "./shop-data";
+import { createContext } from "../../runtime/jsx-runtime";
+import { useContext } from "../../runtime/hooks";
+import type { ArtKind } from "./data";
 
 export interface StoreTheme {
   headerTop: string;

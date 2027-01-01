@@ -187,7 +187,7 @@ This matters for the original 60 Hz/120 Hz goal as well as mobile: a frame callb
 - `runtime/images.ts` imports `node:fs/promises`, `node:os`, and `node:path`, downloads remote images with `fetch`, and writes them into `tmpdir()/hollow-image-cache` under a `.image` extension. The native layer then decodes by path.
 - `runtime/workspace.ts` uses Node filesystem/path APIs plus `Bun.file` and `Bun.spawn` with `cmd.exe` or `/bin/sh`. It is desktop tooling, not a mobile-safe subsystem.
 - `runtime/clipboard.ts` uses `bun:ffi` `ptr` and `Buffer`; those are bridge details, not platform logic, but they too require a Bun-compatible host or a reimplementation of the bridge.
-- `test/shop-main.ts` assumes Bun can load the native library and run the TypeScript app in a desktop process.
+- `examples/atelier/main.ts` assumes Bun can load the native library and run the TypeScript app in a desktop process.
 
 ### Android and iOS host reality
 

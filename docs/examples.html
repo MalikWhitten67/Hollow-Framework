@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Examples gallery — Hollow</title>
+<meta name="description" content="Runnable Hollow example apps: the Atelier storefront, a persistent notes app and the Pulse analytics dashboard. Source, run commands and which framework features each one exercises.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 2 44 18 58 14 52 30 60 40 44 42 40 60 32 48 24 60 20 42 4 40 12 30 6 14 20 18Z' fill='%237dd3fc'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/components-data.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="container topbar-inner">
+    <a class="brand" href="index.html" aria-label="Hollow docs home">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M32 2 44 18 58 14 52 30 60 40 44 42 40 60 32 48 24 60 20 42 4 40 12 30 6 14 20 18Z" fill="#7dd3fc"/><path d="M32 14 36 24 32 32 28 24Z" fill="#04121f"/></svg></span>
+      Hollow <span class="brand-tag">docs</span>
+    </a>
+    <nav class="site-nav" id="site-nav" aria-label="Primary">
+      <a class="nav-link" href="index.html">overview</a>
+      <a class="nav-link" href="components.html">components</a>
+      <a class="nav-link" href="guides.html">guides</a>
+      <a class="nav-link" href="examples.html" aria-current="page">examples</a>
+      <a class="nav-link" href="api.html">api</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="repo-link" href="../README.md" title="Project README">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5V6a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 1.5Z"/><path d="M8 8h7M8 12h7"/></svg>
+        <span>README</span>
+      </a>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+      </button>
+      <button class="icon-btn menu-btn" type="button" data-menu-toggle aria-controls="site-nav" aria-expanded="false" aria-label="Toggle navigation">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+  <section class="page-head">
+    <div class="container">
+      <span class="kicker">// example apps</span>
+      <h1>Hollow <span class="ice">examples</span></h1>
+      <p>Complete apps built only with <code>@vaderjs/hollow</code> components, hooks and native APIs. Every one lives in the <code>examples/</code> folder of this repository and runs directly with Bun against the compiled native library &mdash; the Atelier storefront is the flagship.</p>
+      <div class="head-stats">
+        <span><b>3</b> examples</span>
+        <span><b>0</b> web views</span>
+        <span><b>1</b> framework</span>
+        <span><b>129</b> ABI symbols</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="container docs-layout">
+
+    <aside class="docs-sidebar guide-toc" aria-label="Gallery contents">
+      <div class="side-group">
+        <p class="side-title">The gallery</p>
+        <a class="side-link" href="#atelier" data-toc-link="atelier">Atelier storefront</a>
+        <a class="side-link" href="#notes" data-toc-link="notes">Notes</a>
+        <a class="side-link" href="#dashboard" data-toc-link="dashboard">Pulse dashboard</a>
+      </div>
+      <div class="side-group">
+        <p class="side-title">Run an example</p>
+        <a class="side-link" href="#build-and-run" data-toc-link="build-and-run">Build and run</a>
+        <a class="side-link" href="#anatomy" data-toc-link="anatomy">Example layout</a>
+        <a class="side-link" href="#contribute" data-toc-link="contribute">Add your own</a>
+      </div>
+    </aside>
+
+    <div class="docs-content">
+
+      <section class="guide-section" id="atelier">
+        <span class="kicker">// 01 &middot; flagship example</span>
+        <h2>Atelier storefront</h2>
+        <p class="lead">A full storefront in one app: product catalog with filters and sorting, product detail with colorways and reviews, wishlist, cart with promo codes and gift wrap, a checkout flow, order history and a P&amp;L-style summary. Everything is drawn by Hollow's layout and paint engines &mdash; product art, star ratings and quantity steppers are native vector shapes.</p>
+
+        <div class="arch-grid">
+          <div class="arch-card">
+            <div class="num">01</div>
+            <h4>Catalog</h4>
+            <p>Search, category pills, sort order and price filters across a grid of products.</p>
+          </div>
+          <div class="arch-card">
+            <div class="num">02</div>
+            <h4>Product detail</h4>
+            <p>Colorway picker, quantity stepper, star ratings and add-to-cart with live totals.</p>
+          </div>
+          <div class="arch-card">
+            <div class="num">03</div>
+            <h4>Cart and checkout</h4>
+            <p>Cart reducer, promo codes, shipping options, gift wrap, clipboard copy and an order confirmation.</p>
+          </div>
+          <div class="arch-card">
+            <div class="num">04</div>
+            <h4>Orders</h4>
+            <p>Order history with expandable rows and past purchases restored from local state.</p>
+          </div>
+        </div>
+
+        <h3>What it exercises</h3>
+        <div class="kv-grid">
+          <div class="kv">
+            <h4>Components</h4>
+            <p>Card, Checkbox, RadioGroup, Select, Switch, TextInput, TextArea, Divider and the shared Badge and Button primitives.</p>
+          </div>
+          <div class="kv">
+            <h4>State and context</h4>
+            <p>A custom store theme context, <code>useReducer</code> cart logic, <code>useMemo</code> filtering and dozens of local hooks.</p>
+          </div>
+          <div class="kv">
+            <h4>Native clipboard</h4>
+            <p>Copy order numbers and promo codes through <code>readClipboardText</code> / <code>writeClipboardText</code>.</p>
+          </div>
+          <div class="kv">
+            <h4>Custom paint</h4>
+            <p><code>ProductArt</code> draws keyboards, lamps, chairs and mugs from boxes, circles and lines with zero image files.</p>
+          </div>
+        </div>
+
+        <div class="code-block">
+          <div class="code-label"><span>terminal</span><button class="copy-btn" type="button" data-copy>copy</button></div>
+          <pre><code>bun run examples/atelier/main.ts</code></pre>
+        </div>
+        <p>Source: <a href="https://github.com/MalikWhitten67/Hollow-Framework/tree/main/examples/atelier">examples/atelier</a> &mdash; <code>main.ts</code>, <code>app.tsx</code>, <code>components.tsx</code>, <code>data.ts</code>.</p>
+      </section>
+
+      <section class="guide-section" id="notes">
+        <span class="kicker">// 02 &middot; persistent utility</span>
+        <h2>Notes</h2>
+        <p class="lead">A small notes app that saves every keystroke with <code>useStoredState</code>. Notes are listed in a scrollable sidebar, pinned notes float to the top, and the search box filters titles and bodies as you type.</p>
+
+        <div class="arch-grid">
+          <div class="arch-card">
+            <div class="num">01</div>
+            <h4>Sidebar</h4>
+            <p>Search input, scrollable note list with previews and dates, and a new-note button.</p>
+          </div>
+          <div class="arch-card">
+            <div class="num">02</div>
+            <h4>Editor</h4>
+            <p>Title input, pin switch and multi-line body editor bound to the selected note.</p>
+          </div>
+          <div class="arch-card">
+            <div class="num">03</div>
+            <h4>Persistence</h4>
+            <p>The whole note list is stored as one JSON value and restored on the next launch.</p>
+          </div>
+          <div class="arch-card">
+            <div class="num">04</div>
+            <h4>Empty state</h4>
+            <p>Deleting or filtering away every note shows a clear placeholder instead of a blank pane.</p>
+          </div>
+        </div>
+
+        <h3>What it exercises</h3>
+        <div class="kv-grid">
+          <div class="kv">
+            <h4>Storage hook</h4>
+            <p><code>useStoredState</code> with an updater function, validated by the host storage backend.</p>
+          </div>
+          <div class="kv">
+            <h4>Text controls</h4>
+            <p><code>TextInput</code> for search and titles, <code>TextArea</code> for bodies, <code>Switch</code> for pinning.</p>
+          </div>
+          <div class="kv">
+            <h4>Scrolling</h4>
+            <p><code>ScrollView</code> keeps the sidebar list usable when there are more notes than fit.</p>
+          </div>
+          <div class="kv">
+            <h4>Theme tokens</h4>
+            <p>Colours come from <code>useTheme()</code>, so the app follows a <code>ThemeProvider</code> or high-contrast mode.</p>
+          </div>
+        </div>
+
+        <div class="code-block">
+          <div class="code-label"><span>terminal</span><button class="copy-btn" type="button" data-copy>copy</button></div>
+          <pre><code>bun run examples/notes/main.ts</code></pre>
+        </div>
+        <p>Source: <a href="https://github.com/MalikWhitten67/Hollow-Framework/tree/main/examples/notes">examples/notes</a> &mdash; <code>main.ts</code>, <code>app.tsx</code>.</p>
+      </section>
+
+      <section class="guide-section" id="dashboard">
+        <span class="kicker">// 03 &middot; analytics dashboard</span>
+        <h2>Pulse dashboard</h2>
+        <p class="lead">A service-health dashboard with sample data and no network calls. Switching the time range updates every stat, the bar chart and the endpoint table together; the dark-mode switch wraps the page in a <code>ThemeProvider</code>.</p>
+
+        <div class="arch-grid">
+          <div class="arch-card">
+            <div class="num">01</div>
+            <h4>Stat cards</h4>
+            <p>Requests, p95 latency, error rate and uptime with delta badges.</p>
+          </div>
+          <div class="arch-card">
+            <div class="num">02</div>
+            <h4>Bar chart</h4>
+            <p>Request volume drawn as flex columns, no charting library required.</p>
+          </div>
+          <div class="arch-card">
+            <div class="num">03</div>
+            <h4>Data table</h4>
+            <p><code>DataTable</code> with single-row selection and inline <code>Progress</code> bars for traffic share.</p>
+          </div>
+          <div class="arch-card">
+            <div class="num">04</div>
+            <h4>Theme switch</h4>
+            <p><code>ThemeProvider</code> swaps the full token set between <code>lightTheme</code> and <code>darkTheme</code>.</p>
+          </div>
+        </div>
+
+        <h3>What it exercises</h3>
+        <div class="kv-grid">
+          <div class="kv">
+            <h4>Data table</h4>
+            <p>Column sizing, custom cells with components, caption and controlled <code>selectedKeys</code>.</p>
+          </div>
+          <div class="kv">
+            <h4>Theming</h4>
+            <p><code>ThemeProvider</code> with <code>useTheme()</code> reads in every child card and badge.</p>
+          </div>
+          <div class="kv">
+            <h4>Forms</h4>
+            <p><code>Select</code> for the time range and <code>Switch</code> for the dark-mode toggle.</p>
+          </div>
+          <div class="kv">
+            <h4>Composition</h4>
+            <p>Card, CardHeader, CardTitle, CardDescription, CardContent, Badge, Progress and Button together.</p>
+          </div>
+        </div>
+
+        <div class="code-block">
+          <div class="code-label"><span>terminal</span><button class="copy-btn" type="button" data-copy>copy</button></div>
+          <pre><code>bun run examples/dashboard/main.ts</code></pre>
+        </div>
+        <p>Source: <a href="https://github.com/MalikWhitten67/Hollow-Framework/tree/main/examples/dashboard">examples/dashboard</a> &mdash; <code>main.ts</code>, <code>app.tsx</code>.</p>
+      </section>
+
+      <section class="guide-section" id="build-and-run">
+        <span class="kicker">// running the gallery</span>
+        <h2>Build and run</h2>
+        <p>The examples load the native library from <code>Core/build/</code> automatically, just like <code>bun run demo</code>. Build the backend once, then run any example directly with Bun.</p>
+        <div class="code-block">
+          <div class="code-label"><span>terminal</span><button class="copy-btn" type="button" data-copy>copy</button></div>
+          <pre><code>bun install
+bun run build
+bun run examples/atelier/main.ts
+bun run examples/notes/main.ts
+bun run examples/dashboard/main.ts</code></pre>
+        </div>
+        <div class="callout">
+          <p><strong>Typechecked with the framework.</strong> The root <code>tsconfig.json</code> includes <code>examples/**/*.ts</code> and <code>examples/**/*.tsx</code>, so <code>bun run typecheck</code> checks every example. <code>test/examples.test.ts</code> checks that each example bundles with <code>Bun.build</code> and appears on this page.</p>
+        </div>
+      </section>
+
+      <section class="guide-section" id="anatomy">
+        <span class="kicker">// anatomy</span>
+        <h2>Example layout</h2>
+        <p>Each example is a folder under <code>examples/</code> with two required files and any number of supporting modules:</p>
+        <div class="code-block">
+          <div class="code-label"><span>examples/notes</span><button class="copy-btn" type="button" data-copy>copy</button></div>
+          <pre><code>examples/notes/
+  main.ts     opens the window with createWindow() and calls await win.run()
+  app.tsx     exports the root component (NotesApp)</code></pre>
+        </div>
+        <div class="kv-grid">
+          <div class="kv">
+            <h4>main.ts</h4>
+            <p>Imports <code>createWindow</code> from <code>@vaderjs/hollow</code>, passes an options object and runs the window.</p>
+          </div>
+          <div class="kv">
+            <h4>app.tsx</h4>
+            <p>The root component. Split helpers into sibling files when the app grows, like Atelier's <code>components.tsx</code> and <code>data.ts</code>.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="guide-section" id="contribute">
+        <span class="kicker">// contribute</span>
+        <h2>Add your own</h2>
+        <p>To add an example, create <code>examples/&lt;name&gt;/main.ts</code> and <code>examples/&lt;name&gt;/app.tsx</code>, add a section to this page with its run command and a source link, and run <code>bun test test/examples.test.ts</code>. Keep text ASCII where practical and avoid Bun-only APIs in shared UI code so it stays portable.</p>
+        <p>See the <a href="guides.html#first-app">first window guide</a>, the <a href="components.html">component reference</a> and the <a href="api.html">API reference</a> for everything you can use.</p>
+      </section>
+
+    </div>
+  </div>
+</main>
+
+<footer class="footer">
+  <div class="container footer-inner">
+    <div class="footer-brand">
+      <div class="brand-row">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64"><path d="M32 2 44 18 58 14 52 30 60 40 44 42 40 60 32 48 24 60 20 42 4 40 12 30 6 14 20 18Z" fill="#7dd3fc"/></svg>
+        </span>
+        <a class="brand" href="index.html" aria-label="Hollow docs home">
+          <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M32 2 44 18 58 14 52 30 60 40 44 42 40 60 32 48 24 60 20 42 4 40 12 30 6 14 20 18Z" fill="#7dd3fc"/></svg></span>
+          Hollow <span class="brand-tag">docs</span>
+        </a>
+        <p>These pages are static HTML built into <code>docs/</code> &mdash; no build step, no external assets. Every example lives in the repository's <code>examples/</code> folder.</p>
+      </div>
+      <div class="footer-cols">
+        <div class="footer-col">
+          <h4>Docs</h4>
+          <a href="index.html">Overview</a>
+          <a href="components.html">Component reference</a>
+          <a href="api.html">API reference</a>
+          <a href="guides.html">Guides</a>
+          <a href="examples.html">Examples</a>
+        </div>
+        <div class="footer-col">
+          <h4>Repository</h4>
+          <a href="../README.md">README</a>
+          <a href="../docs-md/DESKTOP.md">Desktop guide</a>
+          <a href="../docs-md/ANDROID-POC.md">Android guide</a>
+          <a href="../docs-md/CSS-COMPATIBILITY.md">CSS compatibility</a>
+        </div>
+        <div class="footer-col">
+          <h4>On this page</h4>
+          <a href="#atelier">Atelier storefront</a>
+          <a href="#notes">Notes</a>
+          <a href="#dashboard">Pulse dashboard</a>
+          <a href="#build-and-run">Build and run</a>
+        </div>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>Hollow v0.8.0 &middot; early pre-alpha</span>
+      <span>129 ABI symbols &middot; 460 tests &middot; Windows / Linux / macOS / Android</span>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

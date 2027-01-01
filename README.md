@@ -69,7 +69,7 @@ Dev mode (`bun run dev`, or `bun run dev --entry=src/app.tsx`) bundles the app e
 
 To start a new app in its own folder instead of working in this repository, run `bun run create-app ../my-app` (see "Create a new app" below).
 
-`bun run build` is the only desktop build script and works on both Windows and Linux; the runtime finds the library in `Core/build/` automatically. Run `bun run test/shop-main.ts` for the Atelier storefront. Android is built with `bun run build:android`, which generates `build/android/` from `Core/android/template/`, bundles the app for QuickJS and builds an APK when Gradle is on PATH (otherwise open `build/android` in Android Studio). Full instructions: [docs/DESKTOP.md](docs/DESKTOP.md) and [docs/ANDROID-POC.md](docs/ANDROID-POC.md).
+`bun run build` is the only desktop build script and works on both Windows and Linux; the runtime finds the library in `Core/build/` automatically. Run `bun run examples/atelier/main.ts` for the Atelier storefront (the [examples gallery](docs/examples.html) lists the other examples). Android is built with `bun run build:android`, which generates `build/android/` from `Core/android/template/`, bundles the app for QuickJS and builds an APK when Gradle is on PATH (otherwise open `build/android` in Android Studio). Full instructions: [docs/DESKTOP.md](docs/DESKTOP.md) and [docs/ANDROID-POC.md](docs/ANDROID-POC.md).
 
 ---
 
@@ -165,7 +165,7 @@ Supported component callbacks:
 
 The initial implementation is Windows-first. Nodes opt in with `focusable`, a stable `id`, and optional `tabIndex`; negative tab indices opt out of keyboard navigation. Tab and Shift+Tab move focus, clicks focus eligible nodes, and `onFocus` / `onBlur` report changes. Keyboard events route to the focused node first, retaining the original handler fallback when no target is focused. Linux/macOS keyboard backends remain future work.
 
-The integration application is the Atelier storefront in `test/shop-app.tsx`, run with `bun run test/shop-main.ts`.
+The integration application is the Atelier storefront in `examples/atelier/app.tsx`, run with `bun run examples/atelier/main.ts`.
 
 ### 7. Scrolling
 
@@ -369,8 +369,8 @@ Keyed list rules: give each sibling item a stable `key` from its data identity. 
 
 ### K. Ecosystem and distribution
 
-- [ ] Public documentation site with a component reference.
-- [ ] Example apps gallery (the Atelier storefront is the first).
+- [x] Public documentation site with a component reference: static HTML/CSS/JS in `docs/` (no build step, no external assets, works from `file://`) with an overview (`index.html`), a searchable component reference (`components.html`, 53 entries in 10 categories with props, copyable examples and static mockups), built-in guides (`guides.html`), the generated API reference (`api.html` + `assets/api-data.js` from `bun run api:docs`) and an examples gallery (`examples.html`); `.github/workflows/pages.yml` publishes `docs/` to GitHub Pages on every push to `main`.
+- [x] Example apps gallery (the Atelier storefront is the first): runnable apps under `examples/` - Atelier storefront (`examples/atelier/`, `bun run examples/atelier/main.ts`), Notes (`examples/notes/`, a `useStoredState`-backed notes app) and Pulse dashboard (`examples/dashboard/`, `DataTable` + `ThemeProvider`). `docs/examples.html` is the gallery page; `test/examples.test.ts` checks that every example folder has `main.ts` and `app.tsx`, is listed on the page with its source link, and bundles with `Bun.build`.
 - [x] Installer generation (MSI/NSIS, .deb/AppImage): `hollow package` (`bun run package`) builds the desktop executable and writes installer definitions under `build/installers/` — NSIS (`.nsi`) and WiX v4 (`.wxs`) on Windows, a Debian control tree and AppDir for AppImage on Linux — and produces final artifacts in `dist/` when `makensis`/`wix`, `dpkg-deb` or `appimagetool` are on PATH. `--target`, `--format`, `--arch`, `--skip-build`, `--no-install-tools` and `--app-root` select what to package; missing tools are installed automatically through winget/choco/scoop, apt/dnf/pacman/zypper, `dotnet tool` or a GitHub download for appimagetool (disable with `--no-install-tools` or `HOLLOW_NO_INSTALL_TOOLS=1`; `--install-tools` is still accepted and also runs `wix eula accept wix7` for the WiX v7+ EULA), and when installation fails or is disabled the definitions stay in place and the command exits non-zero with the exact finish command and manual steps. Linux packages include the media stack: the `.deb` declares the GTK 3/GStreamer runtime and codec packages, and the AppImage bundles the GStreamer runtime and codec plugin libraries when packaged on a Linux host with GStreamer installed.
 - [ ] Auto-update mechanism.
 - [ ] Release signing for Windows and Android.
@@ -868,7 +868,7 @@ Notes:
 
 ## Performance & Memory Metrics
 
-Recent runtime and native C backend optimizations yielded substantial latency, CPU, and memory improvements (measured on Windows x64 with Bun v1.5.0 running the **Atelier** storefront in `test/shop-main.ts`):
+Recent runtime and native C backend optimizations yielded substantial latency, CPU, and memory improvements (measured on Windows x64 with Bun v1.5.0 running the **Atelier** storefront in `examples/atelier/main.ts`):
 
 | Metric | Before | After | Improvement |
 |---|---|---|---|
@@ -887,13 +887,13 @@ Key drivers:
 
 ## Atelier Storefront & Framework QA Suite
 
-The interactive integration application lives in `test/shop-app.tsx` (`test/shop-main.ts`), and the automated test suite lives in `test/framework.test.tsx`.
+The interactive integration application lives in `examples/atelier/app.tsx` (`examples/atelier/main.ts`), and the automated test suite lives in `test/framework.test.tsx`.
 
 Run on Windows or Linux after building the native library:
 
 ```sh
 bun run build
-bun run test/shop-main.ts
+bun run examples/atelier/main.ts
 ```
 
 The storefront exercises multi-view navigation, category/price/stock filtering, live search with blinking caret, `useReducer` cart & promo calculations, nested scrollbars, `TextInput`, `TextArea`, `RadioGroup`, `Checkbox`, `Switch`, `Select`, and an interactive **QA Lab** tab for CSS cascade, clipboard, focus/Tab routing, and keyboard probes.
@@ -911,4 +911,4 @@ bun test
 
 Both text controls now support mouse click-to-position and drag selection, keyboard selection, Home/End, Ctrl+Home/End, Ctrl+Left/Right word navigation, Ctrl+Backspace/Delete word deletion, clipboard shortcuts, and a bounded 100-step undo/redo history. TextArea additionally supports multiline selection and vertical navigation while preserving the preferred column. The implementation was Windows-first; the Linux backend now supplies the same key and text events.
 
-The automated runtime suite also verifies pointer event coordinate dispatch. Run `bun run test:all` for typechecking and unit tests, then `bun run test/shop-main.ts` for the interactive integration application.
+The automated runtime suite also verifies pointer event coordinate dispatch. Run `bun run test:all` for typechecking and unit tests, then `bun run examples/atelier/main.ts` for the interactive integration application.

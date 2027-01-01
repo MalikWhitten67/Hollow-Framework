@@ -24,6 +24,7 @@
       <a class="nav-link" href="index.html">overview</a>
       <a class="nav-link" href="components.html">components</a>
       <a class="nav-link" href="guides.html" aria-current="page">guides</a>
+      <a class="nav-link" href="examples.html">examples</a>
       <a class="nav-link" href="api.html">api</a>
     </nav>
     <div class="nav-actions">
@@ -126,7 +127,7 @@ bun run demo</code></pre>
         <p><code>bun run build</code> compiles the native backend into <code>Core/build/</code> and emits a single-file executable into <code>dist/</code> with the native library embedded (on Linux it auto-installs missing X11/Cairo/GTK 3/GStreamer development packages and GStreamer runtime codec plugins through the system package manager, prompting for sudo when needed). <code>bun run demo</code> opens the showcase window directly with Bun. For hot reload, use <code>bun run dev</code> instead.</p>
 
         <div class="callout">
-          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 458 tests across 31 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
+          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 460 tests across 32 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
         </div>
 
         <p>Next: see <a href="#architecture">how the pieces fit</a>, or jump straight to the <a href="#inline-app">inline app demo</a>. The full props-and-examples listing lives in the <a href="components.html">component reference</a>.</p>
@@ -445,7 +446,7 @@ bun run dev</code></pre>
               <tr><td><code>bun run build:android</code></td><td>Generates <code>build/android/</code> from the Gradle template, bundles the app and runtime for QuickJS into <code>assets/hollow-app.js</code>, and runs <code>gradle assembleDebug</code> when Gradle is available.</td></tr>
               <tr><td><code>bun run package</code></td><td>Builds desktop installers: NSIS and MSI on Windows, <code>.deb</code> and AppImage on Linux. Missing tools are installed automatically (<code>--no-install-tools</code> or <code>HOLLOW_NO_INSTALL_TOOLS=1</code> skips that; <code>--install-tools</code> is still accepted and also accepts the WiX EULA). Flags: <code>--target</code>, <code>--format</code>, <code>--arch</code>, <code>--skip-build</code>, <code>--no-install-tools</code>, <code>--app-root</code>, <code>--name</code>, <code>--version</code>.</td></tr>
               <tr><td><code>bun run typecheck</code></td><td>Runs <code>tsc --noEmit</code> over the project.</td></tr>
-              <tr><td><code>bun run test</code></td><td>Runs 458 tests across 31 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
+              <tr><td><code>bun run test</code></td><td>Runs 460 tests across 32 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
               <tr><td><code>bun run create-app &lt;folder&gt;</code></td><td>Scaffolds a new app folder. Options: <code>--template</code>, <code>--name</code>, <code>--hollow</code>, <code>--force</code>, <code>--no-install</code>.</td></tr>
               <tr><td><code>hollow &lt;command&gt;</code></td><td>Installed CLI bin. Commands: <code>dev</code>, <code>build</code>, <code>build:android</code>, <code>package</code>, <code>create</code>, <code>--version</code>, <code>--help</code>. <code>dev</code>, <code>build</code> and <code>package</code> accept <code>--app-root=&lt;dir&gt;</code>.</td></tr>
             </tbody>
@@ -486,7 +487,7 @@ Core/
   quickjs/            QuickJS host + hollow_quickjs.c bridge + vendored QuickJS
 scripts/              build.ts, dev.ts, cli.ts, create-app.ts, installers.ts
 demo/app.tsx          one demo app for Windows, Linux and Android
-test/                 458 tests, stub backend, CSS native harness
+test/                 460 tests, stub backend, CSS native harness
 docs-md/              DESKTOP.md, ANDROID-POC.md, CSS-COMPATIBILITY.md
 docs/                 this static site: index.html, components.html, guides.html, assets/</code></pre>
         </div>
@@ -875,7 +876,7 @@ export function SavedNote() {
               <tr><td><strong>Android POC</strong></td><td><code>Core/android/android.c</code>, <code>android_jni.c</code>, <code>CMakeLists.txt</code></td><td>NDK software rasterizer into <code>ANativeWindow</code></td><td>QuickJS instead of Bun. <code>SurfaceView</code> input via JNI; bundled APK assets extracted to <code>files/hollow-assets</code>; PNG/JPEG/GIF/BMP/WebP images decoded through stb_image with an LRU cache (clip/alpha/transforms); custom TTF/OTF fonts through stb_truetype.</td></tr>
               <tr><td><strong>macOS</strong></td><td><code>Core/macos/macos.m</code></td><td>AppKit + CoreGraphics (MRC, <code>-fno-objc-arc</code>)</td><td>Bun FFI on macOS. Windows, input, clipboard, menus/dialogs, notifications, status-item tray, monitors, theme, native plugins and media fallback; compiled with <code>bun run build --platform=darwin</code>.</td></tr>
               <tr><td><strong>QuickJS bridge</strong></td><td><code>Core/quickjs/hollow_quickjs.c</code></td><td>JS host glue</td><td>Installs <code>__hollowNative</code> wrappers for the ABI and <code>__hollowHost</code> (<code>platform</code>, timers, <code>log</code>, <code>now</code>, the Android asset/cache helpers <code>resolvePath</code>, <code>readFileBase64</code>, <code>writeCacheFile</code>, <code>deleteFile</code>, <code>clearCacheFiles</code>, plus <code>fsPaths</code>/<code>fsReadBase64</code>/<code>fsWriteBase64</code>/<code>fsStat</code>/<code>fsList</code>/<code>fsMkdir</code>/<code>fsRemove</code>/<code>fsRename</code>, <code>httpRequest</code> and <code>callNative</code>).</td></tr>
-              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 129 symbols so the 458 tests run without a native library.</td></tr>
+              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 129 symbols so the 460 tests run without a native library.</td></tr>
             </tbody>
           </table>
         </div>
@@ -1114,7 +1115,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           </div>
           <div class="kv">
             <h4>Native test coverage</h4>
-            <p>The 458 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux, macOS and Android drawing paths still need manual verification on real machines.</p>
+            <p>The 460 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux, macOS and Android drawing paths still need manual verification on real machines.</p>
           </div>
           <div class="kv">
             <h4>Video and media</h4>
@@ -1175,6 +1176,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           <a href="components.html">Component reference</a>
           <a href="api.html">API reference</a>
           <a href="guides.html">Guides</a>
+          <a href="examples.html">Examples</a>
           <a href="guides.html#limitations">Limitations</a>
         </div>
         <div class="footer-col">
@@ -1194,8 +1196,8 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
       </div>
     </div>
     <div class="footer-bottom">
-      <span>Hollow v0.7.0 &middot; early pre-alpha</span>
-      <span>129 ABI symbols &middot; 458 tests &middot; Windows / Linux / macOS / Android</span>
+      <span>Hollow v0.8.0 &middot; early pre-alpha</span>
+      <span>129 ABI symbols &middot; 460 tests &middot; Windows / Linux / macOS / Android</span>
     </div>
   </div>
 </footer>

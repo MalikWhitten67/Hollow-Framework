@@ -54,7 +54,7 @@ import {
   scanWorkspace,
   writeWorkspaceFile,
 } from "../runtime/workspace";
-import AtelierApp from "./shop-app";
+import AtelierApp from "../examples/atelier/app";
 import { Checkbox, Switch } from "../runtime/components/forms";
 import { TextInput } from "../runtime/components/TextInput";
 import {
@@ -64,7 +64,7 @@ import {
   computeCartTotals,
   filterAndSortProducts,
   formatMoney,
-} from "./shop-data";
+} from "../examples/atelier/data";
 
 function collectText(nodes: LayoutNode[], out: string[] = []): string[] {
   for (const node of nodes) {
