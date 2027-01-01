@@ -25,7 +25,7 @@ import {
   tickMotion,
   type MotionRect,
 } from "./motion";
-import { defaultTheme, themeCssVariables } from "./styling/theme";
+import { defaultTheme, resolveAccessibleTheme, themeCssVariables } from "./styling/theme";
 import { createErrorOverlayCommands, describeError } from "./error-overlay";
 import {
   dispatchClick, dispatchKeyboard, dispatchMouseMove, dispatchMouseUp, dispatchScrollWheel,
@@ -59,6 +59,18 @@ import {
 } from "./window";
 import { pollLifecycleEvents } from "./lifecycle";
 import { pollAppearanceEvents } from "./appearance";
+import { configureAccessibility, isHighContrast, subscribeAccessibilityConfig, type AccessibilityConfig } from "./a11y-config";
+import {
+  announceLiveRegions,
+  pollAccessibilityActions,
+  pollAccessibilitySettings,
+  resetAccessibilityRuntime,
+  resetLiveRegions,
+  setAccessibilityNative,
+  syncAccessibilityTree,
+  type AccessibilityNativeBridge,
+} from "./accessibility";
+import { auditFrameIfEnabled } from "./a11y-audit";
 import { pollUrlEvents } from "./deeplinks";
 import { enableFileDrop, pollFileDropEvents } from "./dnd";
 import { updateCursor, cursorCode , computeCursor} from "./cursor";
@@ -142,6 +154,12 @@ export interface WindowOptions {
   alwaysOnTop?: boolean;
   /** Enables operating-system file drag-and-drop on this window (see onFileDrop). */
   fileDrop?: boolean;
+  /**
+   * Accessibility options: text scale, high contrast, focus order/ring,
+   * announcements and the per-frame accessibility audit. See
+   * configureAccessibility() for the same options at runtime.
+   */
+  accessibility?: AccessibilityConfig;
 }
 
 export interface HollowWindow extends WindowController {
@@ -376,7 +394,12 @@ export function serializeNodeInlineStyle(props: Record<string, unknown>, isRoot:
     ...Object.keys((props.style ?? {}) as Record<string, unknown>),
   ]);
   const declarations: string[] = [];
-  for (const [name, value] of Object.entries(DEFAULT_ROOT_CSS_VARIABLES)) {
+  // High contrast swaps the seeded default tokens for the high-contrast
+  // palette; a ThemeProvider inside the app still wins through its own vars.
+  const rootVars = isHighContrast()
+    ? themeCssVariables(resolveAccessibleTheme(defaultTheme))
+    : DEFAULT_ROOT_CSS_VARIABLES;
+  for (const [name, value] of Object.entries(rootVars)) {
     if (!own.has(name)) declarations.push(name + ":" + value);
   }
   const inline = serializeInlineStyle(props);
@@ -395,7 +418,7 @@ export function applyNativeCss(native: Awaited<ReturnType<typeof initNative>>, t
   // prefers-reduced-motion media blocks are rewritten against the live
   // preference before reaching the C engine (which has no OS preference feed).
   const reducedMotion = getReducedMotion();
-  const cacheKey=JSON.stringify([stylesheets,viewportWidth,viewportHeight,reducedMotion]);
+  const cacheKey=JSON.stringify([stylesheets,viewportWidth,viewportHeight,reducedMotion,isHighContrast()]);
   if(cssCacheNative!==native||cssCacheKey!==cacheKey){
     native.hollow_css_clear_stylesheets();
     native.hollow_css_set_viewport(viewportWidth,viewportHeight);
@@ -511,6 +534,38 @@ export async function createWindow(
     reducedMotion: host.reducedMotion ?? false,
     animationScale: host.animationScale ?? 1,
   });
+
+  // Accessibility: apply the app's options, then expose the native OS queries,
+  // tree provider, announcement channel and action queue to the runtime.
+  if (opts.accessibility) configureAccessibility(opts.accessibility);
+  const accessibilityBridge: AccessibilityNativeBridge = {
+    setTree(encoded) {
+      const fn = (native as { hollow_a11y_set_tree?: (tree: string) => number }).hollow_a11y_set_tree;
+      if (typeof fn === "function") fn(encoded);
+    },
+    announce(text, priority) {
+      const fn = (native as { hollow_a11y_announce?: (text: string, priority: number) => number }).hollow_a11y_announce;
+      if (typeof fn === "function") fn(text, priority === "assertive" ? 1 : 0);
+    },
+    pollAction() {
+      const fn = (native as { hollow_a11y_poll_action?: () => string | null }).hollow_a11y_poll_action;
+      if (typeof fn !== "function") return null;
+      const action = fn();
+      return typeof action === "string" && action.length > 0 ? action : null;
+    },
+    getTextScale() {
+      const fn = (native as { hollow_get_text_scale?: () => number }).hollow_get_text_scale;
+      return typeof fn === "function" ? fn() : undefined;
+    },
+    getHighContrast() {
+      const fn = (native as { hollow_get_high_contrast?: () => number }).hollow_get_high_contrast;
+      return typeof fn === "function" ? Boolean(fn()) : undefined;
+    },
+  };
+  setAccessibilityNative(accessibilityBridge);
+  resetAccessibilityRuntime();
+  resetLiveRegions();
+  pollAccessibilitySettings(accessibilityBridge);
 
   // Measurement needs the same family stack/weight the painter uses. Passing
   // undefined keeps the app-level default family stack set via
@@ -722,6 +777,19 @@ export async function createWindow(
     collectMotionRects(layout);
     applyLayoutMotion(motionRects);
 
+    // Accessibility: publish the semantic tree to the native provider, drain
+    // assistive-technology actions (focus/invoke/…), announce changed live
+    // regions and optionally run the per-frame audit. Failures here must
+    // never stop the frame from painting, so each step is isolated.
+    if (!closed) {
+      try { syncAccessibilityTree(layout); } catch { /* non-fatal */ }
+      try {
+        if (pollAccessibilityActions(layout).length > 0) scheduleRender();
+      } catch { /* non-fatal */ }
+      try { announceLiveRegions(layout); } catch { /* non-fatal */ }
+      try { auditFrameIfEnabled(layout); } catch { /* non-fatal */ }
+    }
+
     const paintStart = nowMs();
 
     const commands = buildFrameCommands(cw, ch);
@@ -805,6 +873,10 @@ export async function createWindow(
   const unsubscribeMotionPreferences = subscribeMotionPreferences(() => {
     if (!closed) scheduleRender();
   });
+  // Text scale / high contrast / focus config changes re-render the window.
+  const unsubscribeAccessibilityConfig = subscribeAccessibilityConfig(() => {
+    if (!closed) scheduleRender();
+  });
   resetTransitions();
   resetMotion();
   renderApp();
@@ -826,6 +898,7 @@ export async function createWindow(
     setMotionFrameScheduler(null);
     unsubscribeImages();
     unsubscribeMotionPreferences();
+    unsubscribeAccessibilityConfig();
     resetTransitions();
     resetMotion();
   }
@@ -837,6 +910,9 @@ export async function createWindow(
       setActiveWindowId(0);
       registerWindowBackend(null);
       registerFullscreenBackend(null);
+      setAccessibilityNative(null);
+      resetAccessibilityRuntime();
+      resetLiveRegions();
       return;
     }
     let nextActive = getActiveWindowId();
@@ -896,6 +972,7 @@ export async function createWindow(
     pollFileDropEvents(native);
     pollUrlEvents(native);
     pollAppearanceEvents(native);
+    pollAccessibilitySettings(accessibilityBridge);
   });
   if (getActiveWindowId() !== activeBefore) {
     // Focus moved to another window: refresh the shared fullscreen state for it.

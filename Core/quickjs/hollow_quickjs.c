@@ -1658,6 +1658,45 @@ static JSValue js_list_monitors(JSContext *ctx, JSValueConst this_val, int argc,
     return result;
 }
 
+static JSValue js_get_text_scale(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewFloat64(ctx, (double)hollow_get_text_scale());
+}
+
+static JSValue js_get_high_contrast(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, hollow_get_high_contrast());
+}
+
+static JSValue js_a11y_set_tree(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *tree = arg_str(ctx, argc, argv, 0, "");
+    int result = hollow_a11y_set_tree(tree);
+    free_str(ctx, tree, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_a11y_announce(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *text = arg_str(ctx, argc, argv, 0, "");
+    int result = hollow_a11y_announce(text, arg_i32(ctx, argc, argv, 1));
+    free_str(ctx, text, "");
+    return JS_NewInt32(ctx, result);
+}
+
+static JSValue js_a11y_poll_action(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    int required = hollow_a11y_poll_action(NULL, 0);
+    if (required <= 0 || required > (1 << 20)) return JS_NULL;
+    char *buffer = (char *)malloc((size_t)required);
+    if (!buffer) return JS_NULL;
+    JSValue result = JS_NULL;
+    if (hollow_a11y_poll_action(buffer, required) == 1)
+        result = JS_NewString(ctx, buffer);
+    free(buffer);
+    return result;
+}
+
 static JSValue js_native_module_load(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
     const char *path = arg_str(ctx, argc, argv, 0, "");
@@ -1759,6 +1798,11 @@ static void install_native(JSContext *ctx) {
     add_fn(ctx, native, "hollow_native_module_load", js_native_module_load, 2);
     add_fn(ctx, native, "hollow_native_module_call", js_native_module_call, 3);
     add_fn(ctx, native, "hollow_native_module_unload", js_native_module_unload, 1);
+    add_fn(ctx, native, "hollow_get_text_scale", js_get_text_scale, 0);
+    add_fn(ctx, native, "hollow_get_high_contrast", js_get_high_contrast, 0);
+    add_fn(ctx, native, "hollow_a11y_set_tree", js_a11y_set_tree, 1);
+    add_fn(ctx, native, "hollow_a11y_announce", js_a11y_announce, 2);
+    add_fn(ctx, native, "hollow_a11y_poll_action", js_a11y_poll_action, 0);
     add_fn(ctx, native, "hollow_get_client_width", js_get_client_width, 0);
     add_fn(ctx, native, "hollow_get_client_height", js_get_client_height, 0);
     add_fn(ctx, native, "hollow_consume_resized", js_consume_resized, 0);

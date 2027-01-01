@@ -50,10 +50,10 @@
       <h1>Hollow <span class="ice">guides</span></h1>
       <p>Built-in walkthroughs for the whole stack: from the first window to installers, with a real inline app you can poke at and a backend-by-backend look at what happens after a click. Every fact here comes from this repository &mdash; no external docs needed.</p>
       <div class="head-stats">
-        <span><b>15</b> sections</span>
+        <span><b>16</b> sections</span>
         <span><b>3</b> backends</span>
         <span><b>1</b> inline app</span>
-        <span><b>124</b> ABI symbols</span>
+        <span><b>129</b> ABI symbols</span>
       </div>
     </div>
   </section>
@@ -82,6 +82,7 @@
         <p class="side-title">Ship &amp; debug</p>
         <a class="side-link" href="#native" data-toc-link="native">Native layer &amp; ABI</a>
         <a class="side-link" href="#devtools" data-toc-link="devtools">Dev loop &amp; inspector</a>
+        <a class="side-link" href="#accessibility" data-toc-link="accessibility">Accessibility</a>
         <a class="side-link" href="#packaging" data-toc-link="packaging">Build &amp; installers</a>
         <a class="side-link" href="#limitations" data-toc-link="limitations">Limitations</a>
       </div>
@@ -125,7 +126,7 @@ bun run demo</code></pre>
         <p><code>bun run build</code> compiles the native backend into <code>Core/build/</code> and emits a single-file executable into <code>dist/</code> with the native library embedded (on Linux it auto-installs missing X11/Cairo/GTK 3/GStreamer development packages and GStreamer runtime codec plugins through the system package manager, prompting for sudo when needed). <code>bun run demo</code> opens the showcase window directly with Bun. For hot reload, use <code>bun run dev</code> instead.</p>
 
         <div class="callout">
-          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 430 tests across 30 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
+          <p><strong>No native library needed for tests.</strong> <code>bun run test</code> runs 458 tests across 31 files against a frame-recording stub backend. A native library is only required to actually open a window.</p>
         </div>
 
         <p>Next: see <a href="#architecture">how the pieces fit</a>, or jump straight to the <a href="#inline-app">inline app demo</a>. The full props-and-examples listing lives in the <a href="components.html">component reference</a>.</p>
@@ -140,7 +141,7 @@ bun run demo</code></pre>
         <div class="flow" aria-label="Render pipeline">
           <span class="flow-step">app TSX</span><span class="flow-arrow" aria-hidden="true">&rarr;</span>
           <span class="flow-step">Hollow runtime</span><span class="flow-arrow" aria-hidden="true">&rarr;</span>
-          <span class="flow-step hot">124 hollow_* calls</span><span class="flow-arrow" aria-hidden="true">&rarr;</span>
+          <span class="flow-step hot">129 hollow_* calls</span><span class="flow-arrow" aria-hidden="true">&rarr;</span>
           <span class="flow-step">C backend</span><span class="flow-arrow" aria-hidden="true">&rarr;</span>
           <span class="flow-step">OS surface</span>
         </div>
@@ -164,7 +165,7 @@ bun run demo</code></pre>
           <div class="arch-card">
             <span class="num">04 / submit</span>
             <h4>Native bridge</h4>
-            <p><code>runtime/native-renderer.ts</code> serializes commands and clips through the 124-symbol ABI. The C core queues them and pumps events; each backend rasterizes and returns input.</p>
+            <p><code>runtime/native-renderer.ts</code> serializes commands and clips through the 129-symbol ABI. The C core queues them and pumps events; each backend rasterizes and returns input.</p>
           </div>
         </div>
 
@@ -177,7 +178,7 @@ bun run demo</code></pre>
             <tbody>
               <tr><td>TypeScript runtime</td><td><code>runtime/</code></td><td>Components, hooks, layout, text wrapping, events, hit testing, inspector, devtools, storage facade.</td></tr>
               <tr><td>Shared C core</td><td><code>Core/common/</code></td><td>CSS engine, command/input queues, clip + transform state, kinetic scroll state, commands for every backend.</td></tr>
-              <tr><td>Desktop bridge</td><td><code>runtime/native-bun.ts</code></td><td>Loads <code>hollow.dll</code>, <code>libhollow-linux-&lt;arch&gt;.so</code> or <code>libhollow-darwin-&lt;arch&gt;.dylib</code> with Bun FFI; its <code>SCHEMA</code> mirrors all 124 ABI symbols.</td></tr>
+              <tr><td>Desktop bridge</td><td><code>runtime/native-bun.ts</code></td><td>Loads <code>hollow.dll</code>, <code>libhollow-linux-&lt;arch&gt;.so</code> or <code>libhollow-darwin-&lt;arch&gt;.dylib</code> with Bun FFI; its <code>SCHEMA</code> mirrors all 129 ABI symbols.</td></tr>
               <tr><td>Backends</td><td><code>Core/win32/</code>, <code>Core/linux/</code>, <code>Core/android/</code></td><td>Window, event loop, drawing, clipboard, dialogs, media and other platform services.</td></tr>
               <tr><td>Android bridge</td><td><code>Core/quickjs/</code> + <code>Core/android/android_jni.c</code></td><td>QuickJS executes the bundled app and calls <code>__hollowNative</code>; JNI hands work to the Java shell and NDK backend.</td></tr>
             </tbody>
@@ -266,7 +267,7 @@ bun run demo</code></pre>
                 <code>WM_LBUTTONDOWN &rarr; hollow_poll_events &rarr; dispatchClick &rarr; setState &rarr; requestRender &rarr; renderFrame &rarr; hollow_* draw calls</code>
               </div>
               <ul class="backend-facts">
-                <li><b>Bridge.</b> The runtime loads <code>hollow.dll</code> through Bun FFI. <code>SCHEMA</code> in <code>runtime/native-bun.ts</code> requests all 124 <code>hollow_*</code> functions.</li>
+                <li><b>Bridge.</b> The runtime loads <code>hollow.dll</code> through Bun FFI. <code>SCHEMA</code> in <code>runtime/native-bun.ts</code> requests all 129 <code>hollow_*</code> functions.</li>
                 <li><b>Paint.</b> GDI handles the common commands; GDI+ draws antialiased rounded rectangles, translucent colours, transforms, layered rounded shadows and alpha images.</li>
                 <li><b>Input.</b> Win32 messages are drained by <code>hollow_poll_events</code>. Key and text events use the shared encoding that Linux also follows.</li>
                 <li><b>Platform.</b> Media Foundation plays audio and video (video is silent); file dialogs, notifications and the tray icon use Win32; storage writes JSON files under <code>%APPDATA%\Hollow\&lt;App&gt;</code>.</li>
@@ -312,7 +313,7 @@ bun run demo</code></pre>
                 <code>MotionEvent &rarr; HollowView &rarr; JNI &rarr; hollow_poll_events &rarr; dispatchClick &rarr; setState &rarr; requestRender &rarr; renderFrame &rarr; hollow_* draw calls</code>
               </div>
               <ul class="backend-facts">
-                <li><b>Bridge.</b> There is no Bun on the device. <code>bun run build:android</code> bundles app and runtime into one IIFE; embedded QuickJS runs it and installs <code>__hollowNative</code> with wrappers for all 124 ABI calls.</li>
+                <li><b>Bridge.</b> There is no Bun on the device. <code>bun run build:android</code> bundles app and runtime into one IIFE; embedded QuickJS runs it and installs <code>__hollowNative</code> with wrappers for all 129 ABI calls.</li>
                 <li><b>Paint.</b> <code>android.c</code> locks <code>ANativeWindow</code> RGBA_8888 buffers and software-renders rects, gradients, roundrects, transforms, clips and shadows. Text uses a 5x7 bitmap font, so keep app strings ASCII.</li>
                 <li><b>Input.</b> <code>HollowView</code> (a <code>SurfaceView</code>) forwards touch, hardware keys and IME into JNI; <code>Choreographer</code> pumps frames through <code>MainActivity</code>.</li>
                 <li><b>Limits on device.</b> Images are not decoded, media reports unsupported, storage stays in memory for the session, and the QuickJS host has no <code>fetch</code>.</li>
@@ -444,7 +445,7 @@ bun run dev</code></pre>
               <tr><td><code>bun run build:android</code></td><td>Generates <code>build/android/</code> from the Gradle template, bundles the app and runtime for QuickJS into <code>assets/hollow-app.js</code>, and runs <code>gradle assembleDebug</code> when Gradle is available.</td></tr>
               <tr><td><code>bun run package</code></td><td>Builds desktop installers: NSIS and MSI on Windows, <code>.deb</code> and AppImage on Linux. Missing tools are installed automatically (<code>--no-install-tools</code> or <code>HOLLOW_NO_INSTALL_TOOLS=1</code> skips that; <code>--install-tools</code> is still accepted and also accepts the WiX EULA). Flags: <code>--target</code>, <code>--format</code>, <code>--arch</code>, <code>--skip-build</code>, <code>--no-install-tools</code>, <code>--app-root</code>, <code>--name</code>, <code>--version</code>.</td></tr>
               <tr><td><code>bun run typecheck</code></td><td>Runs <code>tsc --noEmit</code> over the project.</td></tr>
-              <tr><td><code>bun run test</code></td><td>Runs 430 tests across 30 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
+              <tr><td><code>bun run test</code></td><td>Runs 458 tests across 31 files on the stub backend; no native library needed. <code>bun run test:all</code> chains typecheck and tests.</td></tr>
               <tr><td><code>bun run create-app &lt;folder&gt;</code></td><td>Scaffolds a new app folder. Options: <code>--template</code>, <code>--name</code>, <code>--hollow</code>, <code>--force</code>, <code>--no-install</code>.</td></tr>
               <tr><td><code>hollow &lt;command&gt;</code></td><td>Installed CLI bin. Commands: <code>dev</code>, <code>build</code>, <code>build:android</code>, <code>package</code>, <code>create</code>, <code>--version</code>, <code>--help</code>. <code>dev</code>, <code>build</code> and <code>package</code> accept <code>--app-root=&lt;dir&gt;</code>.</td></tr>
             </tbody>
@@ -469,7 +470,7 @@ index.ts              package entry
 runtime/              shared TypeScript runtime
   components/         53-entry component library, Router, SplitPane, media, motion
   styling/theme.tsx   light/dark tokens, ThemeProvider, useTheme, mergeTheme
-  native-bun.ts       Bun FFI bridge + 124-symbol SCHEMA + embedded library extraction
+  native-bun.ts       Bun FFI bridge + 129-symbol SCHEMA + embedded library extraction
   host-bun.ts         host services: storage backend, clipboard, dialogs, media
   host-quickjs.ts     host implementation for Android
   layout.ts           text wrapping, flex rows/columns, RTL, overlays, fixed positioning
@@ -477,7 +478,7 @@ runtime/              shared TypeScript runtime
   events.ts           hit testing, hover chain, clicks, keyboard, wheel
   motion.ts           paint-stage tracks, FLIP layout motion, preferences
 Core/
-  hollow.h            the 124-symbol C ABI
+  hollow.h            the 129-symbol C ABI
   common/             hollow_core.c + hollow_css.c, #included by every backend
   win32/              windows.c (GDI / GDI+) + windows_media.c
   linux/              linux.c (X11 + Cairo) + linux_media.c (optional GStreamer 1.0)
@@ -485,7 +486,7 @@ Core/
   quickjs/            QuickJS host + hollow_quickjs.c bridge + vendored QuickJS
 scripts/              build.ts, dev.ts, cli.ts, create-app.ts, installers.ts
 demo/app.tsx          one demo app for Windows, Linux and Android
-test/                 430 tests, stub backend, CSS native harness
+test/                 458 tests, stub backend, CSS native harness
 docs-md/              DESKTOP.md, ANDROID-POC.md, CSS-COMPATIBILITY.md
 docs/                 this static site: index.html, components.html, guides.html, assets/</code></pre>
         </div>
@@ -863,7 +864,7 @@ export function SavedNote() {
       <section class="guide-section" id="native">
         <span class="kicker">// 12 &middot; native layer</span>
         <h2>The native layer and the ABI</h2>
-        <p class="lead">The boundary between TypeScript and C is exactly 124 <code>hollow_*</code> functions declared in <code>Core/hollow.h</code>. The newest group covers async pickers, OS appearance events, soft keyboards, the Android Back button, monitors and native plugin modules, on top of multiple windows, lifecycle events, drag-and-drop files, deep-link URLs and clipboard images.</p>
+        <p class="lead">The boundary between TypeScript and C is exactly 129 <code>hollow_*</code> functions declared in <code>Core/hollow.h</code>. The newest group covers async pickers, OS appearance events, soft keyboards, the Android Back button, monitors and native plugin modules, on top of multiple windows, lifecycle events, drag-and-drop files, deep-link URLs and clipboard images.</p>
 
         <div class="table-wrap">
           <table>
@@ -874,13 +875,13 @@ export function SavedNote() {
               <tr><td><strong>Android POC</strong></td><td><code>Core/android/android.c</code>, <code>android_jni.c</code>, <code>CMakeLists.txt</code></td><td>NDK software rasterizer into <code>ANativeWindow</code></td><td>QuickJS instead of Bun. <code>SurfaceView</code> input via JNI; bundled APK assets extracted to <code>files/hollow-assets</code>; PNG/JPEG/GIF/BMP/WebP images decoded through stb_image with an LRU cache (clip/alpha/transforms); custom TTF/OTF fonts through stb_truetype.</td></tr>
               <tr><td><strong>macOS</strong></td><td><code>Core/macos/macos.m</code></td><td>AppKit + CoreGraphics (MRC, <code>-fno-objc-arc</code>)</td><td>Bun FFI on macOS. Windows, input, clipboard, menus/dialogs, notifications, status-item tray, monitors, theme, native plugins and media fallback; compiled with <code>bun run build --platform=darwin</code>.</td></tr>
               <tr><td><strong>QuickJS bridge</strong></td><td><code>Core/quickjs/hollow_quickjs.c</code></td><td>JS host glue</td><td>Installs <code>__hollowNative</code> wrappers for the ABI and <code>__hollowHost</code> (<code>platform</code>, timers, <code>log</code>, <code>now</code>, the Android asset/cache helpers <code>resolvePath</code>, <code>readFileBase64</code>, <code>writeCacheFile</code>, <code>deleteFile</code>, <code>clearCacheFiles</code>, plus <code>fsPaths</code>/<code>fsReadBase64</code>/<code>fsWriteBase64</code>/<code>fsStat</code>/<code>fsList</code>/<code>fsMkdir</code>/<code>fsRemove</code>/<code>fsRename</code>, <code>httpRequest</code> and <code>callNative</code>).</td></tr>
-              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 124 symbols so the 430 tests run without a native library.</td></tr>
+              <tr><td><strong>Test stub</strong></td><td><code>test/quickjs_stub_backend.c</code></td><td>Frame recorder</td><td>Implements all 129 symbols so the 458 tests run without a native library.</td></tr>
             </tbody>
           </table>
         </div>
 
         <h3>One ABI, no exceptions</h3>
-        <p><code>Core/hollow.h</code>, the <code>SCHEMA</code> in <code>runtime/native-bun.ts</code>, <code>windows.c</code>, <code>linux.c</code>, <code>android.c</code>, <code>macos.m</code>, the QuickJS bridge and the stub backend must all export the same 124 symbols. <code>windows.c</code>, <code>linux.c</code> and <code>android.c</code> each <code>#include</code> <code>hollow_core.c</code> and <code>hollow_css.c</code>; a backend never redefines core exports. <code>macos.m</code> is compiled as a separate translation unit linked with <code>hollow_core.c</code> and <code>hollow_css.c</code>, so it only defines the 63 platform and media symbols.</p>
+        <p><code>Core/hollow.h</code>, the <code>SCHEMA</code> in <code>runtime/native-bun.ts</code>, <code>windows.c</code>, <code>linux.c</code>, <code>android.c</code>, <code>macos.m</code>, the QuickJS bridge and the stub backend must all export the same 129 symbols. <code>windows.c</code>, <code>linux.c</code> and <code>android.c</code> each <code>#include</code> <code>hollow_core.c</code> and <code>hollow_css.c</code>; a backend never redefines core exports. <code>macos.m</code> is compiled as a separate translation unit linked with <code>hollow_core.c</code> and <code>hollow_css.c</code>, so it only defines the 63 platform and media symbols.</p>
 
         <h3>Adding a native function</h3>
         <ol class="step-list">
@@ -892,7 +893,7 @@ export function SavedNote() {
         </ol>
 
         <div class="callout warn">
-          <p><strong>Breaking the ABI breaks every target.</strong> A missing export makes the library fail to load at startup, and a changed signature corrupts calls silently. Treat the 124-symbol list as append-only.</p>
+          <p><strong>Breaking the ABI breaks every target.</strong> A missing export makes the library fail to load at startup, and a changed signature corrupts calls silently. Treat the 129-symbol list as append-only.</p>
         </div>
 
         <h3>Compile checks</h3>
@@ -958,8 +959,89 @@ export function SavedNote() {
       </section>
 
       <!-- ============================================================ -->
+      <section class="guide-section" id="accessibility">
+        <span class="kicker">// 14 &middot; accessibility</span>
+        <h2>Accessibility: tree, keyboard and audit</h2>
+        <p class="lead">Hollow builds an accessibility tree from the laid-out nodes, maps roles and ARIA attributes into a flat wire format, and gives every control a keyboard path. The tree is pushed to native code through <code>hollow_a11y_set_tree</code>, announcements through <code>hollow_a11y_announce</code>, and assistive-technology actions come back as JSON through the shared queue <code>hollow_a11y_poll_action</code>. The whole pipeline also runs on the stub backend, so component tests can inspect roles, names and actions without a native library.</p>
+
+        <div class="arch-grid">
+          <div class="arch-card">
+            <span class="num">tree</span>
+            <h4>Roles, names &amp; states</h4>
+            <p><code>buildAccessibilityTree(layout)</code> resolves names from <code>aria-labelledby</code>, <code>aria-label</code>, associated <code>&lt;Label htmlFor&gt;</code> text, content, image alt text, <code>title</code> and placeholder; values, checked/selected/pressed/expanded/disabled/hidden/modal states and available actions come from the layout node.</p>
+          </div>
+          <div class="arch-card">
+            <span class="num">wire</span>
+            <h4>json, text &amp; native records</h4>
+            <p><code>serializeAccessibilityTree(tree, "json" | "text")</code> and <code>encodeAccessibilityTree(tree)</code> shout the same model; the native encoding is a <code>hollow-a11y-v1</code> header followed by one 19-field tab/unit-separator record per node with parent indexes.</p>
+          </div>
+          <div class="arch-card">
+            <span class="num">keyboard</span>
+            <h4>Focus order &amp; scopes</h4>
+            <p>Tab and Shift+Tab walk focusables in <code>dom</code>, <code>tree</code> or custom <code>orderIds</code> order with optional wrap. <code>pushFocusScope</code>/<code>popFocusScope</code> confine Tab to a modal container such as a Dialog, which also moves initial focus and restores it on close.</p>
+          </div>
+          <div class="arch-card">
+            <span class="num">settings</span>
+            <h4>OS text scale &amp; contrast</h4>
+            <p><code>hollow_get_text_scale</code> multiplies layout font sizes and wrapping; <code>hollow_get_high_contrast</code> switches <code>ThemeProvider</code> to the high-contrast palette. Override per app with <code>configureAccessibility({ textScale, highContrast })</code> or test with <code>HOLLOW_TEXT_SCALE</code> / <code>HOLLOW_HIGH_CONTRAST</code>.</p>
+          </div>
+        </div>
+
+        <div class="code-block">
+          <div class="code-label"><span>accessible-save.tsx</span><button class="copy-btn" type="button" data-copy>copy</button></div>
+          <pre><code>import {
+  Button, Column, TextInput, Label, announce, auditAccessibility, configureAccessibility, useAccessibilityAudit,
+} from "@vaderjs/hollow";
+
+// Per-app focus order, ring style and system text scaling.
+configureAccessibility({
+  textScale: "system",
+  highContrast: "system",
+  focus: { order: "custom", orderIds: ["name", "save"], wrap: true, ring: { style: "ring", width: 3, color: "#2563eb" } },
+});
+
+export function AccessibleSave() {
+  const audit = useAccessibilityAudit();
+  return (
+    &lt;Column gap={10} padding={16} style={{ width: 320 }}&gt;
+      &lt;Label htmlFor="name"&gt;Display name&lt;/Label&gt;
+      &lt;TextInput id="name" value="" onChange={() =&gt; {}} aria-required /&gt;
+      &lt;Button id="save" onClick={() =&gt; announce("Profile saved")}&gt;Save&lt;/Button&gt;
+    &lt;/Column&gt;
+  );
+}</code></pre>
+        </div>
+
+        <h3>What each backend does</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Backend</th><th>Tree</th><th>Announcements</th><th>Text scale / contrast</th></tr></thead>
+            <tbody>
+              <tr><td>Windows</td><td>Live in-process UI Automation provider (<code>Core/win32/uia_bridge.c</code>) with Invoke, Toggle, Value, RangeValue, SelectionItem and ExpandCollapse patterns, focus/structure events and a JSON action queue.</td><td>UIA notification events.</td><td><code>TextScaleFactor</code> registry value; <code>SPI_GETHIGHCONTRAST</code>.</td></tr>
+              <tr><td>Linux</td><td>Latest tree is stored in-process; the assistive-technology action queue is shared with the core. There is no live AT-SPI bridge yet.</td><td>Recorded in the announcement history and acknowledged; no live AT-SPI provider.</td><td>GNOME GSettings / GTK settings, with <code>HOLLOW_TEXT_SCALE</code> / <code>HOLLOW_HIGH_CONTRAST</code> overrides.</td></tr>
+              <tr><td>macOS</td><td>Stored in-process (64-node action bridge fallback); no native accessibility provider yet.</td><td>Acknowledged in-process.</td><td>Text scale 1.0; increase contrast from <code>NSWorkspace</code>.</td></tr>
+              <tr><td>Android / QuickJS / stub</td><td>Stored in-process; no platform accessibility service bridge yet.</td><td>Acknowledged in-process.</td><td>Return 1.0 / false (env override supported on Bun).</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Screen reader announcements</h3>
+        <p><code>announce(message, { priority: "polite" | "assertive", source, label })</code> normalises whitespace and records the message in the announcement history; non-empty messages are forwarded to the accessibility bridge (or a custom bridge set with <code>setAccessibilityNative</code>) unless <code>configureAccessibility({ announcements: false })</code> is set. Nodes with <code>aria-live="polite" | "assertive"</code> (or a live role such as <code>alert</code> or <code>status</code>) are announced automatically when their text changes after the first sighting. Read history with <code>getAnnouncements()</code> and subscribe with <code>useAnnouncements()</code>.</p>
+
+        <h3>Focus order, scopes and ring</h3>
+        <p><code>configureAccessibility({ focus })</code> accepts <code>order: "dom" | "tree" | "custom"</code>, <code>orderIds</code>, <code>wrap</code> and a ring object (<code>style: "ring" | "outline" | "underline" | "none"</code>, <code>color</code>, <code>width</code>, <code>offset</code>, <code>radius</code>, <code>visible: "always" | "keyboard"</code>). The ring is painted around the focused node after its background and before text. <code>focusNodeById</code>, <code>focusFirstInContainer</code>, <code>pushFocusScope</code>/<code>popFocusScope</code> and the keyboard dispatch all read the same layout tree.</p>
+
+        <h3>Audit in component tests</h3>
+        <p><code>auditAccessibility(layout, { minTargetSize, contrast })</code> returns issues with a rule, severity, message, node id/path and role. Rules cover interactive names, interactive roles, interactive focusability, textbox labels, ARIA role validity, ARIA references, heading order, duplicate ids, hidden focusables, small targets (24 px default), text contrast and positive tabIndex. <code>reportAccessibilityAudit</code> and <code>useAccessibilityAudit</code> send issues to the diagnostics ring (source <code>a11y</code>); the per-frame audit is off by default and can be enabled with <code>configureAccessibility({ audit: true })</code>.</p>
+
+        <div class="callout">
+          <p><strong>Honest edge.</strong> The accessibility bridge is real on Windows (UIA) and the TS layer is covered by 28 tests. On Linux the tree and announcements are stored in-process with no live AT-SPI provider; macOS, Android and the QuickJS/stub hosts keep the existing action-queue fallback. Treat platform screen-reader support on those hosts as pending until a native provider is wired.</p>
+        </div>
+      </section>
+
+      <!-- ============================================================ -->
       <section class="guide-section" id="packaging">
-        <span class="kicker">// 14 &middot; packaging</span>
+        <span class="kicker">// 15 &middot; packaging</span>
         <h2>Build, ship, install</h2>
         <p class="lead">A desktop build is one executable with the native library embedded. Installers wrap that executable per platform; Android is a separate Gradle/NDK build.</p>
 
@@ -1013,7 +1095,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
 
       <!-- ============================================================ -->
       <section class="guide-section" id="limitations">
-        <span class="kicker">// 15 &middot; limitations</span>
+        <span class="kicker">// 16 &middot; limitations</span>
         <h2>Limitations and honest edges</h2>
         <p class="lead">Hollow is early pre-alpha. Windows is the primary target; several capabilities exist on one backend but not another, and some native paths are compile-checked rather than pixel-tested.</p>
 
@@ -1032,7 +1114,7 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           </div>
           <div class="kv">
             <h4>Native test coverage</h4>
-            <p>The 430 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux, macOS and Android drawing paths still need manual verification on real machines.</p>
+            <p>The 458 automated tests run on a stub backend and do not need a native library, so they verify the runtime, not real backend pixels. Linux, macOS and Android drawing paths still need manual verification on real machines.</p>
           </div>
           <div class="kv">
             <h4>Video and media</h4>
@@ -1041,6 +1123,10 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
           <div class="kv">
             <h4>Desktop-only integrations</h4>
             <p>File dialogs and notifications are implemented on Windows, macOS and Linux built with GTK 3 (native GTK dialogs; notifications through the D-Bus notification service). Tray icons work on Windows, Linux (XEmbed system tray) and macOS; Android uses the async SAF picker. On unsupported hosts dialogs and the folder picker throw, while notifications and tray are no-ops returning false. Windows 11 files new tray icons in the hidden-icons overflow (<code>^</code> next to the clock) until the app is pinned in Taskbar settings.</p>
+          </div>
+          <div class="kv">
+            <h4>Accessibility bridge</h4>
+            <p>The Windows backend exposes a live in-process UI Automation provider. On Linux the accessibility tree and announcements are stored in-process with no live AT-SPI provider yet; macOS, Android and the QuickJS/stub hosts keep the in-process tree and action-queue fallback (text scale 1.0, high contrast from <code>NSWorkspace</code> on macOS only). The TS tree, announcements, focus config and audit run on every host.</p>
           </div>
           <div class="kv">
             <h4>Linux clipboard</h4>
@@ -1108,8 +1194,8 @@ adb logcat -s Hollow HollowJNI HollowJS</code></pre>
       </div>
     </div>
     <div class="footer-bottom">
-      <span>Hollow v0.6.0 &middot; early pre-alpha</span>
-      <span>124 ABI symbols &middot; 430 tests &middot; Windows / Linux / macOS / Android</span>
+      <span>Hollow v0.7.0 &middot; early pre-alpha</span>
+      <span>129 ABI symbols &middot; 458 tests &middot; Windows / Linux / macOS / Android</span>
     </div>
   </div>
 </footer>

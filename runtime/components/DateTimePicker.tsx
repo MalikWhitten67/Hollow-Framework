@@ -1,6 +1,7 @@
-import { useEffect, useId, useState } from "../hooks";
+import { useEffect, useId, useRef, useState } from "../hooks";
 import type { HollowChild } from "../jsx-runtime";
-import type { HollowNodeHandle, Ref } from "../refs";
+import { focusNodeById } from "../events";
+import { getLayoutTree, type HollowNodeHandle, type Ref } from "../refs";
 import { TextInput } from "./TextInput";
 import { useTheme } from "../styling/theme";
 
@@ -129,6 +130,13 @@ export function DateTimePicker({
     if (month.getFullYear() === selectedDate.year && month.getMonth() === selectedDate.month - 1) return;
     setMonth(new Date(selectedDate.year, selectedDate.month - 1, 1));
   }, [selectedMonthKey]);
+  const pendingDayFocusRef = useRef<string | null>(null);
+  useEffect(() => {
+    const pending = pendingDayFocusRef.current;
+    if (!pending) return;
+    pendingDayFocusRef.current = null;
+    focusNodeById(getLayoutTree(), pending);
+  }, [month]);
 
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
@@ -153,6 +161,36 @@ export function DateTimePicker({
   const canGoPrev = monthNumber - 1 >= minMonth;
   const canGoNext = monthNumber + 1 <= maxMonth;
   const dateIsAllowed = (p: DateParts) => (!minParts || compareDateParts(p, minParts) >= 0) && (!maxParts || compareDateParts(p, maxParts) <= 0);
+  const inDisplayedMonth = (p: DateParts) => p.year === year && p.month === monthIndex + 1;
+  let rovingDay = -1;
+  if (selectedDate && inDisplayedMonth(selectedDate) && dateIsAllowed(selectedDate)) rovingDay = selectedDate.day;
+  else if (inDisplayedMonth(today) && dateIsAllowed(today)) rovingDay = today.day;
+  else {
+    for (let d = 1; d <= daysInMonth; d++) if (dateIsAllowed({ year, month: monthIndex + 1, day: d })) { rovingDay = d; break; }
+  }
+  const navigateDay = (fromKey: string, key: string) => {
+    const from = parseDateValue(fromKey);
+    if (!from) return;
+    const base = new Date(from.year, from.month - 1, from.day);
+    let target: Date;
+    if (key === "ArrowLeft") target = new Date(from.year, from.month - 1, from.day - 1);
+    else if (key === "ArrowRight") target = new Date(from.year, from.month - 1, from.day + 1);
+    else if (key === "ArrowUp") target = new Date(from.year, from.month - 1, from.day - 7);
+    else if (key === "ArrowDown") target = new Date(from.year, from.month - 1, from.day + 7);
+    else if (key === "Home") target = new Date(from.year, from.month - 1, from.day - ((base.getDay() - weekStart + 7) % 7));
+    else if (key === "End") target = new Date(from.year, from.month - 1, from.day + (6 - ((base.getDay() - weekStart + 7) % 7)));
+    else if (key === "PageUp") target = new Date(from.year, from.month - 2, from.day);
+    else if (key === "PageDown") target = new Date(from.year, from.month, from.day);
+    else return;
+    const parts = { year: target.getFullYear(), month: target.getMonth() + 1, day: target.getDate() };
+    if (!dateIsAllowed(parts)) return;
+    const nodeId = `${pickerId}-day-${dateKey(parts)}`;
+    if (inDisplayedMonth(parts)) focusNodeById(getLayoutTree(), nodeId);
+    else {
+      pendingDayFocusRef.current = nodeId;
+      setMonth(new Date(parts.year, parts.month - 1, 1));
+    }
+  };
 
   const emitDateTime = (date: DateParts, h: number, m: number) => onChange(`${emitDate(date.year, date.month - 1, date.day)} ${formatTimePart(h, m)}`);
   const applyTime = (h: number, m: number) => {
@@ -203,12 +241,12 @@ export function DateTimePicker({
     color: primary ? colors.primaryForeground : colors.foreground, fontSize: 12, fontWeight: 700, textAlign: "center", cursor: "pointer",
   });
   const action = (suffix: string, text: string, handler: () => void, primary = false) => (
-    <box key={suffix} id={`${pickerId}-${suffix}`} focusable tabIndex={0} onClick={handler}
+    <box key={suffix} id={`${pickerId}-${suffix}`} role="button" focusable tabIndex={0} onClick={handler}
       onKeyDown={(event: any) => { if (!event.repeat && (event.key === "Enter" || event.key === " ")) handler(); }}
       style={actionStyle(primary)}>{text}</box>
   );
   const stepButton = (suffix: string, text: string, dh: number, dm: number) => (
-    <box key={suffix} id={`${pickerId}-${suffix}`} focusable tabIndex={0}
+    <box key={suffix} id={`${pickerId}-${suffix}`} role="button" aria-label={`${suffix.startsWith("hour") ? "Hour" : "Minute"} ${suffix.endsWith("up") ? "increase" : "decrease"}`} focusable tabIndex={0}
       onClick={() => changeTime(dh, dm)}
       onKeyDown={(event: any) => { if (!event.repeat && (event.key === "Enter" || event.key === " ")) changeTime(dh, dm); }}
       style={{ width: 58, height: 30, alignItems: "center", justifyContent: "center", borderRadius: theme.radius.sm,
@@ -220,10 +258,13 @@ export function DateTimePicker({
   const triggerText = triggerLabel !== undefined ? triggerLabel : mode === "time" ? "Time" : "Calendar";
 
   return <column style={{ position: "relative", flexDirection: "column", gap: 6, ...(style ?? {}) }}>
-    {label !== undefined ? <text style={{ fontSize: 12, fontWeight: 650, color: colors.mutedForeground, ...(labelStyle ?? {}) }}>{label}</text> : null}
+    {label !== undefined ? <text id={`${pickerId}-label`} style={{ fontSize: 12, fontWeight: 650, color: colors.mutedForeground, ...(labelStyle ?? {}) }}>{label}</text> : null}
     <row style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <TextInput value={value} onChange={onChange} placeholder={placeholderText} disabled={disabled} id={`${pickerId}-input`} width={205} />
-      <box id={`${pickerId}-trigger`} focusable={!disabled} tabIndex={disabled ? -1 : 0}
+      <box id={`${pickerId}-trigger`} role="button" aria-haspopup="dialog" aria-expanded={open}
+        aria-labelledby={label !== undefined && triggerLabel === undefined ? `${pickerId}-label` : undefined}
+        aria-disabled={disabled || undefined} disabled={disabled || undefined}
+        focusable={!disabled} tabIndex={disabled ? -1 : 0}
         onFocus={() => setTriggerFocused(true)} onBlur={() => setTriggerFocused(false)}
         onClick={disabled ? undefined : () => setOpen(!open)}
         onKeyDown={(event: any) => {
@@ -238,24 +279,37 @@ export function DateTimePicker({
           textAlign: "center", cursor: disabled ? "default" : "pointer", ...(triggerStyle ?? {}) }}>{triggerText}</box>
     </row>
     {open && !disabled ? <column id={`${pickerId}-popup`} role="dialog"
+      aria-label={mode === "date" ? "Choose date" : mode === "time" ? "Choose time" : "Choose date and time"}
       style={{ ...POPUP_DEFAULT_STYLE, ...(popupStyle ?? {}) }}>
       <box style={{ height: 3, borderRadius: 3, backgroundGradient: { from: colors.primary, to: colors.ring, direction: "horizontal" } }} />
       {showCalendar ? <>
         <row id={`${pickerId}-header`} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, ...(headerStyle ?? {}) }}>
-          <box id={`${pickerId}-prev`} focusable={canGoPrev} tabIndex={canGoPrev ? 0 : -1}
-            onClick={canGoPrev ? () => goMonth(-1) : undefined} style={{ ...NAV_STYLE, opacity: canGoPrev ? 1 : 0.35 }}>‹</box>
+          <box id={`${pickerId}-prev`} role="button" aria-label="Previous month" aria-disabled={!canGoPrev}
+            focusable={canGoPrev} tabIndex={canGoPrev ? 0 : -1}
+            onClick={canGoPrev ? () => goMonth(-1) : undefined}
+            onKeyDown={(event: any) => {
+              if (event.key === "Escape") { setOpen(false); return; }
+              if (canGoPrev && !event.repeat && (event.key === "Enter" || event.key === " ")) goMonth(-1);
+            }}
+            style={{ ...NAV_STYLE, opacity: canGoPrev ? 1 : 0.35 }}>‹</box>
           <column style={{ flex: 1, alignItems: "center", gap: 2 }}>
             <text id={`${pickerId}-month`} style={{ color: colors.foreground, fontSize: 15, fontWeight: 750, textAlign: "center" }}>{monthHeading}</text>
             <text style={{ color: colors.mutedForeground, fontSize: 10 }}>SELECT A DATE</text>
           </column>
-          <box id={`${pickerId}-next`} focusable={canGoNext} tabIndex={canGoNext ? 0 : -1}
-            onClick={canGoNext ? () => goMonth(1) : undefined} style={{ ...NAV_STYLE, opacity: canGoNext ? 1 : 0.35 }}>›</box>
+          <box id={`${pickerId}-next`} role="button" aria-label="Next month" aria-disabled={!canGoNext}
+            focusable={canGoNext} tabIndex={canGoNext ? 0 : -1}
+            onClick={canGoNext ? () => goMonth(1) : undefined}
+            onKeyDown={(event: any) => {
+              if (event.key === "Escape") { setOpen(false); return; }
+              if (canGoNext && !event.repeat && (event.key === "Enter" || event.key === " ")) goMonth(1);
+            }}
+            style={{ ...NAV_STYLE, opacity: canGoNext ? 1 : 0.35 }}>›</box>
         </row>
         <row id={`${pickerId}-weekdays`} style={{ flexDirection: "row", justifyContent: "space-between", ...(weekdayStyle ?? {}) }}>
           {weekdays.map((day, i) => <text key={i} style={{ width: 38, fontSize: 10, fontWeight: 700, textAlign: "center", color: colors.mutedForeground }}>{day}</text>)}
         </row>
-        <column style={{ flexDirection: "column", gap: 4 }}>
-          {weeks.map((week, wi) => <row key={wi} style={{ flexDirection: "row", justifyContent: "space-between" }}>
+        <column role="grid" aria-label={monthHeading} style={{ flexDirection: "column", gap: 4 }}>
+          {weeks.map((week, wi) => <row key={wi} role="row" style={{ flexDirection: "row", justifyContent: "space-between" }}>
             {week.map((day, ci) => {
               if (day === null) return <box key={`empty-${ci}`} style={{ width: 38, height: 36 }} />;
               const parts = { year, month: monthIndex + 1, day };
@@ -264,9 +318,16 @@ export function DateTimePicker({
               const isToday = today.year === year && today.month === monthIndex + 1 && today.day === day;
               const cellStyle = !allowed ? { ...DAY_CELL_DEFAULT_STYLE, ...DAY_CELL_DISABLED_STYLE }
                 : { ...DAY_CELL_DEFAULT_STYLE, ...(dayStyle ?? {}), ...(isToday ? { ...DAY_CELL_TODAY_STYLE, ...(todayStyle ?? {}) } : {}), ...(selected ? { ...DAY_CELL_SELECTED_STYLE, ...(selectedDayStyle ?? {}) } : {}) };
-              return <box key={`day-${day}`} id={`${pickerId}-day-${dateKey(parts)}`} focusable={allowed} tabIndex={allowed ? 0 : -1}
+              return <box key={`day-${day}`} id={`${pickerId}-day-${dateKey(parts)}`} role="gridcell"
+                aria-label={dateKey(parts)} aria-selected={selected} aria-disabled={!allowed}
+                focusable={allowed} tabIndex={allowed && day === rovingDay ? 0 : -1}
                 onClick={allowed ? () => pickDay(day) : undefined}
-                onKeyDown={allowed ? (event: any) => { if (!event.repeat && (event.key === "Enter" || event.key === " ")) pickDay(day); } : undefined}
+                onKeyDown={allowed ? (event: any) => {
+                  if (event.repeat) return;
+                  if (event.key === "Enter" || event.key === " ") pickDay(day);
+                  else if (event.key === "Escape") setOpen(false);
+                  else navigateDay(dateKey(parts), event.key);
+                } : undefined}
                 style={cellStyle}>{day}</box>;
             })}
           </row>)}
@@ -296,8 +357,11 @@ export function DateTimePicker({
             {stepButton("minute-down", "－", 0, -step)}
           </column>
           {timeFormat === "12h" ? <column style={{ gap: 5, justifyContent: "center" }}>
-            {(["AM", "PM"] as const).map(period => <box key={period} focusable tabIndex={0}
+            {(["AM", "PM"] as const).map(period => <box key={period} role="button" aria-label={period} aria-pressed={meridiem === period} focusable tabIndex={0}
               onClick={() => { const next = period === "PM" ? (hours % 12) + 12 : hours % 12; applyTime(next, minutes); }}
+              onKeyDown={(event: any) => {
+                if (!event.repeat && (event.key === "Enter" || event.key === " ")) { const next = period === "PM" ? (hours % 12) + 12 : hours % 12; applyTime(next, minutes); }
+              }}
               style={{ paddingX: 10, paddingY: 8, borderRadius: theme.radius.sm, borderWidth: 1,
                 background: meridiem === period ? colors.primary : colors.background,
                 borderColor: meridiem === period ? colors.primary : colors.border,

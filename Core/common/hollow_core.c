@@ -538,6 +538,52 @@ HOLLOW_EXPORT int hollow_poll_appearance_event(void) {
     return theme;
 }
 
+/* Accessibility action queue. Assistive-technology providers (UIA on Windows,
+   AT-SPI on Linux, tests through the stub) enqueue JSON actions such as
+   {"action":"invoke","id":"save"} and the TS runtime drains them each frame
+   through hollow_a11y_poll_action(). */
+typedef struct HollowA11yActionNode {
+    char *json;
+    struct HollowA11yActionNode *next;
+} HollowA11yActionNode;
+
+static HollowA11yActionNode *a11y_action_head = NULL;
+static HollowA11yActionNode *a11y_action_tail = NULL;
+static int a11y_action_count = 0;
+#define HOLLOW_MAX_A11Y_ACTIONS 256
+
+/* Internal: backends enqueue one JSON action string (capped at 256 pending). */
+void hollow_platform_push_a11y_action(const char *json) {
+    if (!json || !*json) return;
+    if (a11y_action_count >= HOLLOW_MAX_A11Y_ACTIONS) return;
+    HollowA11yActionNode *node = (HollowA11yActionNode *)calloc(1, sizeof(HollowA11yActionNode));
+    if (!node) return;
+    node->json = hollow_strdup(json);
+    if (!node->json) { free(node); return; }
+    if (a11y_action_tail) a11y_action_tail->next = node;
+    else a11y_action_head = node;
+    a11y_action_tail = node;
+    a11y_action_count++;
+}
+
+/* Returns 0 when no action is queued. With a NULL/short buffer it returns the
+   required size (including the NUL) without popping; otherwise it copies the
+   action into buffer, pops it and returns 1. */
+HOLLOW_EXPORT int hollow_a11y_poll_action(char *buffer, int capacity) {
+    if (!a11y_action_head) return 0;
+    const char *json = a11y_action_head->json;
+    int required = (int)strlen(json) + 1;
+    if (!buffer || capacity < required) return required;
+    memcpy(buffer, json, (size_t)required);
+    HollowA11yActionNode *node = a11y_action_head;
+    a11y_action_head = node->next;
+    if (!a11y_action_head) a11y_action_tail = NULL;
+    a11y_action_count--;
+    free(node->json);
+    free(node);
+    return 1;
+}
+
 /* Internal: save/restore the shared paint command queue so backends can keep
    one command buffer per OS window and swap it when the active window
    changes. */

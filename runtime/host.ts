@@ -107,6 +107,13 @@ export interface HollowNative {
   hollow_media_get_status(id: number): string | null;
   hollow_media_draw(id: number, x: number, y: number, w: number, h: number): void;
 
+  // Accessibility (text scale, high contrast, UIA/AT-SPI tree, announcements, actions)
+  hollow_get_text_scale(): number;
+  hollow_get_high_contrast(): number;
+  hollow_a11y_set_tree(tree: string): number;
+  hollow_a11y_announce(text: string, priority: number): number;
+  hollow_a11y_poll_action(): string | null;
+
   // Command queue
   hollow_clear_commands(): void;
   hollow_dropped_commands(): number;

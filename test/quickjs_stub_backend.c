@@ -433,3 +433,14 @@ HOLLOW_EXPORT void hollow_media_draw(int id, int x, int y, int w, int h) {
     (void)id; (void)x; (void)y; (void)w; (void)h;
 }
 
+/* Accessibility: the headless stub reports 100% text scale, no high contrast
+   and no platform accessibility provider (hollow_a11y_poll_action is shared
+   from hollow_core.c). */
+HOLLOW_EXPORT float hollow_get_text_scale(void) { return 1.0f; }
+HOLLOW_EXPORT int hollow_get_high_contrast(void) { return 0; }
+HOLLOW_EXPORT int hollow_a11y_set_tree(const char *tree) { (void)tree; return 0; }
+HOLLOW_EXPORT int hollow_a11y_announce(const char *text, int priority) {
+    (void)text; (void)priority;
+    return 0;
+}
+

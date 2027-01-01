@@ -1,16 +1,22 @@
 import { createContext } from "../jsx-runtime";
 import type { HollowChild } from "../jsx-runtime";
-import { useContext, useId, useState } from "../hooks";
+import { useContext, useId, useRef, useState } from "../hooks";
+import { focusNodeById } from "../events";
+import { getLayoutTree } from "../refs";
 import { useTheme } from "../styling/theme";
 
 // ---------------------------------------------------------------------------
 // Tabs (compound: Tabs / TabsList / TabsTrigger / TabsContent)
 // ---------------------------------------------------------------------------
 
+interface TabRegistryEntry { value: string; disabled: boolean; id: string }
+
 interface TabsContextValue {
   value: string;
   setValue: (value: string) => void;
   idPrefix: string;
+  /** Trigger order for the current render (reset by Tabs, filled by TabsTrigger). */
+  tabs: TabRegistryEntry[];
 }
 
 const TabsContext = createContext<TabsContextValue | null>(null);
@@ -31,13 +37,15 @@ export function Tabs({ value, defaultValue = "", onValueChange, children, id, st
   const idPrefix = id ?? generatedId;
   const [internalValue, setInternalValue] = useState(defaultValue);
   const active = value ?? internalValue;
+  const tabsRef = useRef<TabRegistryEntry[]>([]);
+  tabsRef.current = [];
   const setValue = (next: string) => {
     if (next === active) return;
     if (value === undefined) setInternalValue(next);
     onValueChange?.(next);
   };
   return (
-    <TabsContext.Provider value={{ value: active, setValue, idPrefix }}>
+    <TabsContext.Provider value={{ value: active, setValue, idPrefix, tabs: tabsRef.current }}>
       <column style={{ flexDirection: "column", gap: 12, ...(style ?? {}) }}>
         {children}
       </column>
@@ -83,11 +91,17 @@ export function TabsTrigger({ value, children, disabled = false, id, style }: Ta
   const colors = theme.colors;
   const [focused, setFocused] = useState(false);
   if (!ctx) return null;
+  const triggerId = id ?? `${ctx.idPrefix}-trigger-${value}`;
+  const registered = ctx.tabs.find((tab) => tab.value === value);
+  if (registered) registered.disabled = disabled;
+  else ctx.tabs.push({ value, disabled, id: triggerId });
   const selected = ctx.value === value;
   return (
     <box
-      id={id ?? `${ctx.idPrefix}-trigger-${value}`}
+      id={triggerId}
       role="tab"
+      aria-disabled={disabled || undefined}
+      disabled={disabled || undefined}
       focusable={!disabled}
       tabIndex={disabled ? -1 : selected ? 0 : -1}
       aria-selected={selected}
@@ -97,7 +111,18 @@ export function TabsTrigger({ value, children, disabled = false, id, style }: Ta
       onBlur={() => setFocused(false)}
       onKeyDown={(event: any) => {
         if (disabled) return;
-        if (!event.repeat && (event.key === "Enter" || event.key === " ")) ctx.setValue(value);
+        if (!event.repeat && (event.key === "Enter" || event.key === " ")) { ctx.setValue(value); return; }
+        const enabled = ctx.tabs.filter((tab) => !tab.disabled);
+        if (enabled.length === 0) return;
+        const position = enabled.findIndex((tab) => tab.value === value);
+        let next: TabRegistryEntry | undefined;
+        if (event.key === "Home") next = enabled[0];
+        else if (event.key === "End") next = enabled[enabled.length - 1];
+        else if (event.key === "ArrowRight" || event.key === "ArrowDown") next = enabled[(Math.max(position, 0) + 1) % enabled.length];
+        else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = enabled[(position <= 0 ? enabled.length : position) - 1];
+        if (!next) return;
+        ctx.setValue(next.value);
+        focusNodeById(getLayoutTree(), next.id);
       }}
       style={{
         flexDirection: "row",
@@ -331,6 +356,7 @@ export function Breadcrumb({ items, separator = "/", id, style }: BreadcrumbProp
       nodes.push(
         <text
           key={`crumb-${index}`}
+          role="link"
           focusable
           tabIndex={0}
           onClick={item.onClick}

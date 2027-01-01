@@ -6,7 +6,7 @@ import type { HollowNative } from "./host";
 
 type Native = ReturnType<typeof dlopen<typeof SCHEMA>>;
 
-/** C ABI contract: keep these 114 symbols in sync with Core/hollow.h. */
+/** C ABI contract: keep these 129 symbols in sync with Core/hollow.h. */
 const SCHEMA = {
   hollow_css_reset: { args: [], returns: "void" },
   hollow_css_clear_stylesheets: { args: [], returns: "void" },
@@ -132,6 +132,11 @@ const SCHEMA = {
   hollow_native_module_load:  { args: ["cstring", "cstring"], returns: "i32" },
   hollow_native_module_call:  { args: ["i32", "cstring", "cstring", "ptr", "i32"], returns: "i32" },
   hollow_native_module_unload: { args: ["i32"], returns: "void" },
+  hollow_get_text_scale:      { args: [], returns: "f32" },
+  hollow_get_high_contrast:   { args: [], returns: "i32" },
+  hollow_a11y_set_tree:       { args: ["cstring"], returns: "i32" },
+  hollow_a11y_announce:       { args: ["cstring", "i32"], returns: "i32" },
+  hollow_a11y_poll_action:    { args: ["ptr", "i32"], returns: "i32" },
 } as const;
 
 /** Map platform + arch to the compiled native library filename. */
@@ -471,6 +476,15 @@ function toHollowNative(lib: Native): HollowNative {
     const written = s.hollow_list_monitors(ptr(buffer), buffer.length);
     if (written <= 1) return "[]";
     return buffer.toString("utf8", 0, Math.max(0, Math.min(written, buffer.length) - 1));
+  };
+  flat.hollow_a11y_poll_action = (): string | null => {
+    const required = s.hollow_a11y_poll_action(null, 0);
+    if (required <= 0) return null;
+    if (required > 1024 * 1024) return null;
+    const buffer = Buffer.alloc(required);
+    const result = s.hollow_a11y_poll_action(ptr(buffer), buffer.length);
+    if (result !== 1) return null;
+    return buffer.toString("utf8", 0, Math.max(0, required - 1));
   };
   flat.hollow_native_module_call = (handle: number, method: string, argsJson: string): string | null => {
     // Plugin methods can have side effects, so call once with a generous buffer

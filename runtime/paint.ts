@@ -6,6 +6,8 @@ import { getCachedImagePath, getImageInfo } from "./images";
 import { isOverlayNode } from "./stacking";
 import { colorToHex8, parseBoxShadow, parseCssColor, type BoxShadow } from "./shadow";
 import { reportDiagnostic } from "./devtools";
+import { getFocusedId, isFocusVisible } from "./events";
+import { getFocusConfig } from "./a11y-config";
 import {
   isIdentityTransform,
   multiplyTransform,
@@ -524,6 +526,31 @@ function paintNode(
     // Always restore: without a parent clip this clears the clip for whatever
     // is painted after the container (a zero-sized clip means "no clip").
     commands.push(clipCommand(clip ?? NO_CLIP));
+  }
+
+  // Central focus ring: painted last so it sits above the node's own content
+  // (and above the node's overflow clip), configurable per app through
+  // configureAccessibility({ focus: { ring: ... } }).
+  if (visible && node.visibility !== "hidden" && node.id && node.id === getFocusedId()) {
+    const ring = getFocusConfig().ring;
+    if (ring.style !== "none" && ring.width > 0 &&
+      (ring.visible === "always" || (ring.visible === "keyboard" && isFocusVisible()))) {
+      if (ring.style === "underline") {
+        commands.push({
+          type: "rect", x: node.x, y: y + node.height + ring.offset,
+          width: node.width, height: ring.width, color: ring.color, ...tf,
+        });
+      } else {
+        const grow = ring.offset + ring.width;
+        const baseRadius = ring.radius === "auto" ? (node.borderRadius ?? 0) : ring.radius;
+        commands.push({
+          type: "roundrect", x: node.x - grow, y: y - grow,
+          width: node.width + grow * 2, height: node.height + grow * 2,
+          color: "transparent", radius: baseRadius > 0 ? baseRadius + grow : grow,
+          borderWidth: ring.width, borderColor: ring.color, ...tf,
+        });
+      }
+    }
   }
 }
 

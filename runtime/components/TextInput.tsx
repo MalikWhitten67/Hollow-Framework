@@ -184,7 +184,9 @@ export function TextInput(props: TextInputProps) {
       required={required || undefined} aria-required={required || props["aria-required"] || undefined}
       aria-invalid={invalid || props["aria-invalid"] || undefined} aria-label={props["aria-label"]}
       aria-labelledby={props["aria-labelledby"]} aria-describedby={props["aria-describedby"]}
-      focusable={!disabled} tabIndex={disabled ? -1 : 0}
+      focusable={!disabled} tabIndex={disabled ? -1 : 0} disabled={disabled || undefined}
+      value={draft} placeholder={placeholder || undefined}
+      onSetValue={(next: string) => { if (disabled) return; anchor.current = null; commit(next, next.length); refreshSelection(); }}
       onFocus={() => { setFocused(true); syncSoftKeyboard(true); }} onBlur={() => { setFocused(false); anchor.current = null; selecting.current = false; syncSoftKeyboard(false); latest.current.onBlur?.(); }}
       onMouseDown={(x: number) => { cursor.current = positionAt(x); anchor.current = null; selecting.current = true; refreshSelection(); }}
       onMouseMove={(x: number) => { if (!selecting.current) return; if (anchor.current === null) anchor.current = cursor.current; cursor.current = positionAt(x); refreshSelection(); }}

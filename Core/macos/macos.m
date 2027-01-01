@@ -2188,3 +2188,46 @@ HOLLOW_EXPORT int hollow_media_get_status(int id, char *buffer, int capacity) {
 HOLLOW_EXPORT void hollow_media_draw(int id, int x, int y, int w, int h) {
     (void)id; (void)x; (void)y; (void)w; (void)h;
 }
+
+/* ---------------------------------------------------------
+   Accessibility: macOS reads the system text scale/contrast (AppKit is
+   available, but no NSAccessibility provider is wired yet). The tree is
+   accepted and announcements are acknowledged; hollow_a11y_poll_action is
+   shared from hollow_core.c.
+--------------------------------------------------------- */
+
+HOLLOW_EXPORT float hollow_get_text_scale(void) {
+    const char *env = getenv("HOLLOW_TEXT_SCALE");
+    if (env && *env) {
+        double v = atof(env);
+        if (v > 0.0) {
+            if (v < 0.5) v = 0.5;
+            if (v > 4.0) v = 4.0;
+            return (float)v;
+        }
+    }
+    return 1.0f;
+}
+
+HOLLOW_EXPORT int hollow_get_high_contrast(void) {
+    const char *env = getenv("HOLLOW_HIGH_CONTRAST");
+    if (env && *env) return (env[0] == '1' || env[0] == 't' || env[0] == 'T' || env[0] == 'o' || env[0] == 'O') ? 1 : 0;
+    int high = 0;
+    @autoreleasepool {
+        NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+        if ([workspace respondsToSelector:@selector(accessibilityDisplayShouldIncreaseContrast)] &&
+            [workspace accessibilityDisplayShouldIncreaseContrast]) {
+            high = 1;
+        }
+    }
+    return high;
+}
+
+HOLLOW_EXPORT int hollow_a11y_set_tree(const char *tree) {
+    return (tree && *tree) ? 1 : 0;
+}
+
+HOLLOW_EXPORT int hollow_a11y_announce(const char *text, int priority) {
+    (void)priority;
+    return (text && *text) ? 1 : 0;
+}

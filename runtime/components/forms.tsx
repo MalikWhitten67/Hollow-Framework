@@ -1,6 +1,7 @@
-import { useId, useState } from "../hooks";
+import { useEffect, useId, useRef, useState } from "../hooks";
 import type { HollowChild } from "../jsx-runtime";
-import type { HollowNodeHandle, Ref } from "../refs";
+import { focusNodeById } from "../events";
+import { getLayoutTree, type HollowNodeHandle, type Ref } from "../refs";
 import { useTheme } from "../styling/theme";
 import { useFormControl, type FormControlSemanticProps } from "../form-context";
 import { CheckMark } from "./primitives";
@@ -177,29 +178,31 @@ export interface RadioGroupProps extends FormControlSemanticProps {
 }
 
 function RadioItem({
-  option, selected, disabled, invalid, onSelect, onBlur,
+  id, option, selected, disabled, invalid, tabIndex, onSelect, onBlur, onNavigate,
 }: {
-  option: RadioOption; selected: boolean; disabled: boolean; invalid: boolean; onSelect: () => void; onBlur?: () => void;
+  id: string; option: RadioOption; selected: boolean; disabled: boolean; invalid: boolean; tabIndex: number;
+  onSelect: () => void; onBlur?: () => void; onNavigate: (key: string) => void;
 }) {
-  const generatedId = useId();
   const theme = useTheme();
   const colors = theme.colors;
   const [focused, setFocused] = useState(false);
   return (
     <row
-      id={generatedId}
+      id={id}
       role="radio"
       aria-checked={selected}
       aria-disabled={disabled}
       aria-invalid={invalid || undefined}
       focusable={!disabled}
-      tabIndex={disabled ? -1 : 0}
+      tabIndex={disabled ? -1 : tabIndex}
       gap={8}
       onFocus={() => setFocused(true)}
       onBlur={() => { setFocused(false); onBlur?.(); }}
       onClick={disabled ? undefined : onSelect}
       onKeyDown={(event: any) => {
-        if (!disabled && !event.repeat && (event.key === " " || event.key === "Enter")) onSelect();
+        if (disabled) return;
+        if (!event.repeat && (event.key === " " || event.key === "Enter")) onSelect();
+        else if (event.key === "ArrowDown" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowLeft" || event.key === "Home" || event.key === "End") onNavigate(event.key);
       }}
       style={{
         flexDirection: "row", alignItems: "center", gap: 8, flex: "none",
@@ -231,6 +234,22 @@ function RadioItem({
 export function RadioGroup(props: RadioGroupProps) {
   const { value, options, onChange, disabled = false, direction = "column", id, style } = props;
   const control = useFormControl({ ...props, id });
+  const optionId = (index: number) => `${control.id}-option-${index}`;
+  const selectedIndex = options.findIndex((option) => option.value === value);
+  const hasSelection = selectedIndex >= 0 && !disabled;
+  const rovingIndex = disabled ? -1 : hasSelection ? selectedIndex : 0;
+  const navigate = (from: number, key: string) => {
+    if (disabled || options.length === 0) return;
+    let next: number;
+    if (key === "Home") next = 0;
+    else if (key === "End") next = options.length - 1;
+    else {
+      const step = key === "ArrowDown" || key === "ArrowRight" ? 1 : -1;
+      next = (from + step + options.length) % options.length;
+    }
+    if (next !== selectedIndex) onChange(options[next].value);
+    focusNodeById(getLayoutTree(), optionId(next));
+  };
   return (
     <column
       id={control.id}
@@ -241,17 +260,21 @@ export function RadioGroup(props: RadioGroupProps) {
       aria-label={control.ariaLabel}
       aria-labelledby={control.labelledBy}
       aria-describedby={control.describedBy}
+      aria-orientation={direction === "row" ? "horizontal" : "vertical"}
       style={{ flexDirection: direction, gap: direction === "row" ? 16 : 10, ...(style ?? {}) }}
     >
-      {options.map((option) => (
+      {options.map((option, index) => (
         <RadioItem
           key={option.value}
+          id={optionId(index)}
           option={option}
           selected={option.value === value}
           disabled={disabled}
           invalid={control.invalid}
+          tabIndex={index === rovingIndex ? 0 : -1}
           onBlur={control.onBlur}
           onSelect={() => { if (!disabled) onChange(option.value); }}
+          onNavigate={(key) => navigate(index, key)}
         />
       ))}
     </column>
@@ -290,6 +313,42 @@ export function Select(props: SelectProps) {
   const invalid = control.invalid;
   const selectId = control.id;
   const selected = options.find((option) => option.value === value);
+  const popupId = `${selectId}-popup`;
+  const optionDomId = (index: number) => `${selectId}-option-${options[index].value}`;
+  const firstEnabledIndex = options.findIndex((option) => !option.disabled);
+  const lastEnabledIndex = (() => {
+    for (let i = options.length - 1; i >= 0; i--) if (!options[i].disabled) return i;
+    return -1;
+  })();
+  const selectedIndex = options.findIndex((option) => option.value === value && !option.disabled);
+  const [activeIndex, setActiveIndex] = useState(selectedIndex >= 0 ? selectedIndex : firstEnabledIndex);
+  const pendingFocusRef = useRef<{ index: number } | null>(null);
+  const focusOption = (index: number) => {
+    if (index < 0 || index >= options.length || options[index].disabled) return;
+    setActiveIndex(index);
+    focusNodeById(getLayoutTree(), optionDomId(index));
+  };
+  const navigate = (from: number, key: string) => {
+    const enabled = options.map((option, index) => (option.disabled ? -1 : index)).filter((index) => index >= 0);
+    if (enabled.length === 0) return;
+    let next: number;
+    if (key === "Home") next = enabled[0];
+    else if (key === "End") next = enabled[enabled.length - 1];
+    else {
+      const pos = enabled.indexOf(from);
+      const step = key === "ArrowDown" || key === "ArrowRight" ? 1 : -1;
+      next = pos < 0 ? enabled[step > 0 ? 0 : enabled.length - 1] : enabled[(pos + step + enabled.length) % enabled.length];
+    }
+    focusOption(next);
+  };
+  useEffect(() => {
+    if (!open || disabled) return;
+    const target = selectedIndex >= 0 ? selectedIndex : firstEnabledIndex;
+    if (target >= 0) setActiveIndex(target);
+    const pending = pendingFocusRef.current;
+    pendingFocusRef.current = null;
+    if (pending) focusNodeById(getLayoutTree(), optionDomId(pending.index));
+  }, [open, disabled]);
 
   return (
     <column style={{ position: "relative", flexDirection: "column", gap: 0, width, ...(style ?? {}) }}>
@@ -299,6 +358,8 @@ export function Select(props: SelectProps) {
         role="combobox"
         name={control.name}
         aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={open ? popupId : undefined}
         aria-disabled={disabled}
         aria-required={control.ariaRequired}
         aria-invalid={control.ariaInvalid}
@@ -314,6 +375,17 @@ export function Select(props: SelectProps) {
           if (disabled) return;
           if (event.key === "Enter" || event.key === " ") setOpen(!open);
           else if (event.key === "Escape") setOpen(false);
+          else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            if (!open) {
+              const target = selectedIndex >= 0 ? selectedIndex : (event.key === "ArrowDown" ? firstEnabledIndex : lastEnabledIndex);
+              pendingFocusRef.current = target >= 0 ? { index: target } : null;
+              setOpen(true);
+            } else {
+              navigate(activeIndex, event.key);
+            }
+          } else if (open && (event.key === "Home" || event.key === "End")) {
+            navigate(activeIndex, event.key);
+          }
         }}
         style={{
           flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8,
@@ -330,7 +402,7 @@ export function Select(props: SelectProps) {
       </row>
       {open && !disabled ? (
         <column
-          id={`${selectId}-popup`}
+          id={popupId}
           role="listbox"
           style={{
             position: "absolute", left: 0, right: 0, top: 40, zIndex: 1200,
@@ -338,22 +410,25 @@ export function Select(props: SelectProps) {
             background: colors.popover, borderWidth: 1, borderColor: colors.border,
           }}
         >
-          {options.map((option) => {
+          {options.map((option, index) => {
             const isSelected = option.value === value;
             const isDisabled = disabled || !!option.disabled;
             return (
               <row
                 key={option.value}
-                id={`${selectId}-option-${option.value}`}
+                id={optionDomId(index)}
                 role="option"
                 aria-selected={isSelected}
+                aria-disabled={isDisabled || undefined}
                 focusable={!isDisabled}
-                tabIndex={isDisabled ? -1 : 0}
-                onClick={isDisabled ? undefined : () => { onChange(option.value); setOpen(false); }}
+                tabIndex={isDisabled ? -1 : index === activeIndex ? 0 : -1}
+                onFocus={() => { if (!isDisabled) setActiveIndex(index); }}
+                onClick={isDisabled ? undefined : () => { onChange(option.value); setOpen(false); focusNodeById(getLayoutTree(), selectId); }}
                 onKeyDown={(event: any) => {
                   if (isDisabled) return;
-                  if (event.key === "Enter" || event.key === " ") { onChange(option.value); setOpen(false); }
-                  else if (event.key === "Escape") setOpen(false);
+                  if (event.key === "Enter" || event.key === " ") { onChange(option.value); setOpen(false); focusNodeById(getLayoutTree(), selectId); }
+                  else if (event.key === "Escape") { setOpen(false); focusNodeById(getLayoutTree(), selectId); }
+                  else if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") navigate(index, event.key);
                 }}
                 style={{
                   flexDirection: "row", alignItems: "center", gap: 6, paddingX: 8, paddingY: 7,
@@ -421,6 +496,7 @@ export function Slider(props: SliderProps) {
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={value}
+      aria-orientation="horizontal"
       aria-disabled={disabled}
       aria-required={control.ariaRequired}
       aria-invalid={control.ariaInvalid}
@@ -438,7 +514,11 @@ export function Slider(props: SliderProps) {
       onKeyDown={(event: any) => {
         if (disabled) return;
         if (event.key === "ArrowLeft" || event.key === "ArrowDown") onChange(clamp(value - step));
-        if (event.key === "ArrowRight" || event.key === "ArrowUp") onChange(clamp(value + step));
+        else if (event.key === "ArrowRight" || event.key === "ArrowUp") onChange(clamp(value + step));
+        else if (event.key === "PageDown") onChange(clamp(value - step * 10));
+        else if (event.key === "PageUp") onChange(clamp(value + step * 10));
+        else if (event.key === "Home") onChange(clamp(min));
+        else if (event.key === "End") onChange(clamp(max));
       }}
       style={{ position: "relative", width, height: 24, cursor: disabled ? "default" : "pointer", ...(style ?? {}) }}
     >
@@ -478,6 +558,11 @@ export interface ProgressProps {
   return (
     <column
       id={id}
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={max}
+      aria-valuenow={Math.max(0, Math.min(max, value))}
+      aria-label={typeof label === "string" ? label : undefined}
       style={{
         width,
         flex: "none",
@@ -571,6 +656,8 @@ export function Toggle({
       id={id ?? generatedId}
       role="button"
       aria-pressed={active}
+      aria-disabled={disabled || undefined}
+      disabled={disabled || undefined}
       focusable={!disabled}
       tabIndex={disabled ? -1 : 0}
       onFocus={() => setFocused(true)}

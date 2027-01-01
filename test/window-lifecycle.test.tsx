@@ -965,6 +965,10 @@ describe("window and lifecycle ABI declarations", () => {
     "hollow_native_module_load",
     "hollow_native_module_call",
     "hollow_native_module_unload",
+    "hollow_get_text_scale",
+    "hollow_get_high_contrast",
+    "hollow_a11y_set_tree",
+    "hollow_a11y_announce",
   ];
   const SHARED_SYMBOLS = [
     "hollow_poll_lifecycle_event",
@@ -976,6 +980,7 @@ describe("window and lifecycle ABI declarations", () => {
     "hollow_poll_url",
     "hollow_poll_pick_result",
     "hollow_poll_appearance_event",
+    "hollow_a11y_poll_action",
   ];
 
   test("Core/hollow.h, the Bun FFI schema, the QuickJS bridge and every backend declare the new symbols", () => {
@@ -988,12 +993,13 @@ describe("window and lifecycle ABI declarations", () => {
     );
     const quickjs = readFileSync(join(root, "Core", "quickjs", "hollow_quickjs.c"), "utf8");
     const platformSources = [
-      join(root, "Core", "win32", "windows.c"),
-      join(root, "Core", "linux", "linux.c"),
-      join(root, "Core", "android", "android.c"),
-      join(root, "Core", "macos", "macos.m"),
-      join(root, "test", "quickjs_stub_backend.c"),
-    ].map((file) => readFileSync(file, "utf8"));
+      // The Windows UIA provider lives in uia_bridge.c, which windows.c #includes at the end.
+      readFileSync(join(root, "Core", "win32", "windows.c"), "utf8") +
+        readFileSync(join(root, "Core", "win32", "uia_bridge.c"), "utf8"),
+      ...[join(root, "Core", "linux", "linux.c"), join(root, "Core", "android", "android.c"),
+        join(root, "Core", "macos", "macos.m"), join(root, "test", "quickjs_stub_backend.c")]
+        .map((file) => readFileSync(file, "utf8")),
+    ];
     const coreSource = readFileSync(join(root, "Core", "common", "hollow_core.c"), "utf8");
 
     for (const symbol of [...PLATFORM_SYMBOLS, ...SHARED_SYMBOLS]) {

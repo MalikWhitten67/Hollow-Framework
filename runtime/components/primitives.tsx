@@ -33,6 +33,13 @@ export interface ButtonProps {
   onBlur?: () => void;
   onKeyDown?: (event: any) => void;
   style?: Record<string, unknown>;
+  "aria-label"?: string;
+  "aria-expanded"?: boolean;
+  "aria-haspopup"?: string;
+  "aria-controls"?: string;
+  "aria-pressed"?: boolean | "mixed";
+  "aria-describedby"?: string;
+  "aria-current"?: string;
 }
 
 const BUTTON_SIZE: Record<ButtonSize, Record<string, unknown>> = {
@@ -78,6 +85,9 @@ export function buttonVariants(options: {
 
 export function Button({
   children, onClick, disabled = false, variant = "default", size = "default", id, ref, onFocus, onBlur, onKeyDown, style,
+  "aria-label": ariaLabel, "aria-expanded": ariaExpanded, "aria-haspopup": ariaHasPopup,
+  "aria-controls": ariaControls, "aria-pressed": ariaPressed, "aria-describedby": ariaDescribedBy,
+  "aria-current": ariaCurrent,
 }: ButtonProps) {
   const generatedId = useId();
   const theme = useTheme();
@@ -102,6 +112,15 @@ export function Button({
       ref={ref}
       id={id ?? generatedId}
       role="button"
+      disabled={disabled || undefined}
+      aria-disabled={disabled || undefined}
+      aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
+      aria-haspopup={ariaHasPopup}
+      aria-controls={ariaControls}
+      aria-pressed={ariaPressed}
+      aria-describedby={ariaDescribedBy}
+      aria-current={ariaCurrent}
       focusable={!disabled}
       tabIndex={disabled ? -1 : 0}
       onFocus={() => { setFocused(true); onFocus?.(); }}
@@ -482,6 +501,7 @@ export function Label(props: LabelProps) {
   const text = (
     <text
       id={id}
+      htmlFor={controlId || undefined}
       style={{
         fontSize: 13, fontWeight: 500,
         color: disabled ? colors.mutedForeground : isInvalid ? colors.destructive : colors.foreground,
@@ -499,6 +519,7 @@ export function Label(props: LabelProps) {
   const canFocus = !!controlId && !disabled;
   return (
     <row
+      role="presentation"
       onClick={canFocus ? () => { focusNodeById(getLayoutTree(), controlId); } : undefined}
       style={{ flexDirection: "row", alignItems: "center", gap: 3, flex: "none", cursor: canFocus ? "pointer" : "default" }}
     >

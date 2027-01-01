@@ -1,5 +1,6 @@
-import { useEffect, useId, useState } from "../hooks";
-import type { HollowNodeHandle, Ref } from "../refs";
+import { useEffect, useId, useRef, useState } from "../hooks";
+import { focusNodeById } from "../events";
+import { getLayoutTree, type HollowNodeHandle, type Ref } from "../refs";
 import { useTheme } from "../styling/theme";
 import { Button } from "./primitives";
 
@@ -94,6 +95,7 @@ export function Calendar({
   const defaultParts = parseDateParts(defaultMonth);
   const initial = selectedDate ?? defaultParts ?? today;
   const [month, setMonth] = useState(() => new Date(initial.year, initial.month - 1, 1));
+  const pendingFocusRef = useRef<string | null>(null);
   const selectedMonthKey = selectedDate ? `${selectedDate.year}-${selectedDate.month}` : "";
 
   useEffect(() => {
@@ -101,6 +103,14 @@ export function Calendar({
     if (month.getFullYear() === selectedDate.year && month.getMonth() === selectedDate.month - 1) return;
     setMonth(new Date(selectedDate.year, selectedDate.month - 1, 1));
   }, [selectedMonthKey]);
+
+  // Focus a day after a month change driven by keyboard grid navigation.
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    pendingFocusRef.current = null;
+    focusNodeById(getLayoutTree(), pending);
+  }, [month]);
 
   const minParts = parseDateParts(minDate);
   const maxParts = parseDateParts(maxDate);
@@ -132,6 +142,43 @@ export function Calendar({
   const dayAllowed = (parts: DateParts) => {
     if (disabled) return false;
     return (!minParts || compareParts(parts, minParts) >= 0) && (!maxParts || compareParts(parts, maxParts) <= 0);
+  };
+  // Roving tabindex: the selected day (or today / first allowed day) is the single tab stop.
+  const inMonth = (parts: DateParts) => parts.year === year && parts.month === monthIndex + 1;
+  let rovingDay = -1;
+  if (selectedDate && inMonth(selectedDate) && dayAllowed(selectedDate)) rovingDay = selectedDate.day;
+  else if (inMonth(today) && dayAllowed(today)) rovingDay = today.day;
+  else {
+    for (let day = 1; day <= daysInMonth; day++) {
+      if (dayAllowed({ year, month: monthIndex + 1, day })) { rovingDay = day; break; }
+    }
+  }
+  const focusDay = (target: DateParts) => {
+    if (!dayAllowed(target)) return;
+    const key = dateKey(target);
+    if (inMonth(target)) {
+      focusNodeById(getLayoutTree(), `${calendarId}-day-${key}`);
+    } else {
+      pendingFocusRef.current = `${calendarId}-day-${key}`;
+      setMonth(new Date(target.year, target.month - 1, 1));
+    }
+  };
+  const navigateDay = (fromKey: string, key: string) => {
+    if (disabled) return;
+    const from = parseDateParts(fromKey);
+    if (!from) return;
+    const base = new Date(from.year, from.month - 1, from.day);
+    let target: Date;
+    if (key === "ArrowLeft") target = new Date(from.year, from.month - 1, from.day - 1);
+    else if (key === "ArrowRight") target = new Date(from.year, from.month - 1, from.day + 1);
+    else if (key === "ArrowUp") target = new Date(from.year, from.month - 1, from.day - 7);
+    else if (key === "ArrowDown") target = new Date(from.year, from.month - 1, from.day + 7);
+    else if (key === "Home") target = new Date(from.year, from.month - 1, from.day - ((base.getDay() - weekStart + 7) % 7));
+    else if (key === "End") target = new Date(from.year, from.month - 1, from.day + (6 - ((base.getDay() - weekStart + 7) % 7)));
+    else if (key === "PageUp") target = new Date(from.year, from.month - 2, from.day);
+    else if (key === "PageDown") target = new Date(from.year, from.month, from.day);
+    else return;
+    focusDay({ year: target.getFullYear(), month: target.getMonth() + 1, day: target.getDate() });
   };
 
   const navStyle = (enabled: boolean): Record<string, unknown> => ({
@@ -213,9 +260,13 @@ export function Calendar({
         ))}
       </row>
 
-      <column style={{ flexDirection: "column", gap: GRID_GAP, width: CALENDAR_WIDTH }}>
+      <column
+        role="grid"
+        aria-label={`${MONTH_NAMES[monthIndex]} ${year}`}
+        style={{ flexDirection: "column", gap: GRID_GAP, width: CALENDAR_WIDTH }}
+      >
         {weeks.map((week, weekIndex) => (
-          <row key={weekIndex} style={{ flexDirection: "row", gap: GRID_GAP, width: CALENDAR_WIDTH }}>
+          <row key={weekIndex} role="row" style={{ flexDirection: "row", gap: GRID_GAP, width: CALENDAR_WIDTH }}>
             {week.map((day, dayIndex) => {
               if (day === null) {
                 return <box key={`blank-${dayIndex}`} style={{ width: CELL_WIDTH, height: CELL_HEIGHT, flex: "none" }} />;
@@ -231,6 +282,8 @@ export function Calendar({
                   selected={selectedDate !== null && dateKey(selectedDate) === key}
                   today={dateKey(today) === key}
                   disabled={!dayAllowed(parts)}
+                  tabIndex={!dayAllowed(parts) ? -1 : day === rovingDay ? 0 : -1}
+                  onNavigate={(keyName) => navigateDay(key, keyName)}
                   onRequestClose={onRequestClose}
                   onSelect={() => { if (onSelect) onSelect(key); }}
                 />
@@ -244,7 +297,7 @@ export function Calendar({
 }
 
 function CalendarDay({
-  id, value, day, selected, today, disabled, onSelect, onRequestClose,
+  id, value, day, selected, today, disabled, tabIndex, onSelect, onNavigate, onRequestClose,
 }: {
   id: string;
   value: string;
@@ -252,7 +305,9 @@ function CalendarDay({
   selected: boolean;
   today: boolean;
   disabled: boolean;
+  tabIndex: number;
   onSelect: () => void;
+  onNavigate: (key: string) => void;
   onRequestClose?: () => void;
 }) {
   const theme = useTheme();
@@ -285,7 +340,7 @@ function CalendarDay({
       aria-selected={selected}
       aria-disabled={disabled}
       focusable={!disabled}
-      tabIndex={disabled ? -1 : 0}
+      tabIndex={disabled ? -1 : tabIndex}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onClick={disabled ? undefined : onSelect}
@@ -293,6 +348,7 @@ function CalendarDay({
         if (event.repeat) return;
         if (!disabled && (event.key === "Enter" || event.key === " ")) onSelect();
         else if (event.key === "Escape") onRequestClose?.();
+        else if (!disabled && (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Home" || event.key === "End" || event.key === "PageUp" || event.key === "PageDown")) onNavigate(event.key);
       }}
       style={{
         width: CELL_WIDTH,
@@ -356,6 +412,8 @@ export function DatePicker({
         id={pickerId}
         variant="outline"
         disabled={disabled}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         onClick={() => setOpen(!open)}
         onKeyDown={(event: any) => { if (event.key === "Escape" && open) setOpen(false); }}
         style={{

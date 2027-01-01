@@ -1863,3 +1863,36 @@ HOLLOW_EXPORT void hollow_media_draw(int id, int x, int y, int w, int h) {
     (void)id; (void)x; (void)y; (void)w; (void)h;
 }
 
+/* ---------------------------------------------------------
+   Accessibility: Android reports 100% text scale, no high contrast and no
+   platform accessibility provider yet; the tree is still accepted so callers
+   can inspect it, and announcements are queued nowhere. hollow_a11y_poll_action
+   is shared from hollow_core.c. */
+HOLLOW_EXPORT float hollow_get_text_scale(void) {
+    const char *env = getenv("HOLLOW_TEXT_SCALE");
+    if (env && *env) {
+        double v = atof(env);
+        if (v > 0.0) {
+            if (v < 0.5) v = 0.5;
+            if (v > 4.0) v = 4.0;
+            return (float)v;
+        }
+    }
+    return 1.0f;
+}
+
+HOLLOW_EXPORT int hollow_get_high_contrast(void) {
+    const char *env = getenv("HOLLOW_HIGH_CONTRAST");
+    if (env && *env) return (env[0] == '1' || env[0] == 't' || env[0] == 'T' || env[0] == 'o' || env[0] == 'O') ? 1 : 0;
+    return 0;
+}
+
+HOLLOW_EXPORT int hollow_a11y_set_tree(const char *tree) {
+    return (tree && *tree) ? 1 : 0;
+}
+
+HOLLOW_EXPORT int hollow_a11y_announce(const char *text, int priority) {
+    (void)priority;
+    return (text && *text) ? 1 : 0;
+}
+

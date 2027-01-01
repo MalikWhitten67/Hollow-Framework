@@ -1541,6 +1541,7 @@ static int win_next_id = 0;
 
 static WCHAR *utf8_to_wide_alloc(const char *text);
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+static int win32_uia_handle_wm_getobject(HWND hwnd, WPARAM wp, LPARAM lp, LRESULT *out);
 
 static HollowWinRecord *active_record(void) {
     if (win_active < 0 || win_active >= win_count) return NULL;
@@ -2041,6 +2042,14 @@ static LRESULT CALLBACK window_proc(
             }
         }
         return 0;
+    }
+
+    case WM_GETOBJECT:
+    {
+        LRESULT uia_result = 0;
+        if (win32_uia_handle_wm_getobject(hwnd, wp, lp, &uia_result))
+            return uia_result;
+        break;
     }
 
     case WM_DROPFILES:
@@ -3652,3 +3661,5 @@ HOLLOW_EXPORT void hollow_native_module_unload(int handle)
     free(mod->name);
     ZeroMemory(mod, sizeof(*mod));
 }
+
+#include "uia_bridge.c"

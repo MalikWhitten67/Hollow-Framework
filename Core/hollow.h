@@ -367,6 +367,22 @@ HOLLOW_EXPORT int   hollow_native_module_load(const char *path, const char *name
 HOLLOW_EXPORT int   hollow_native_module_call(int handle, const char *method, const char *args_json, char *buffer, int capacity);
 HOLLOW_EXPORT void  hollow_native_module_unload(int handle);
 
+/* Accessibility. hollow_get_text_scale() returns the OS text scale factor
+   (1.0 = 100%); hollow_get_high_contrast() returns 1 while the OS
+   high-contrast setting is active. hollow_a11y_set_tree() hands the encoded
+   "hollow-a11y-v1" tree to the platform accessibility provider (UIA on
+   Windows, AT-SPI on Linux) and returns 1 when supported. hollow_a11y_announce()
+   raises a screen-reader announcement (priority 0 = polite, 1 = assertive).
+   hollow_a11y_poll_action() returns 0 when no assistive-technology action is
+   queued, the required size (including the NUL, without popping) when buffer
+   is NULL or too short, or 1 after copying and popping one JSON action
+   ({"action":"focus|invoke|select|toggle|expand|collapse","id":"..."}). */
+HOLLOW_EXPORT float hollow_get_text_scale(void);
+HOLLOW_EXPORT int   hollow_get_high_contrast(void);
+HOLLOW_EXPORT int   hollow_a11y_set_tree(const char *tree);
+HOLLOW_EXPORT int   hollow_a11y_announce(const char *text, int priority);
+HOLLOW_EXPORT int   hollow_a11y_poll_action(char *buffer, int capacity);
+
 #ifdef __cplusplus
 }
 #endif

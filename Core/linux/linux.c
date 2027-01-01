@@ -2871,6 +2871,143 @@ static void linux_poll_theme_change(void) {
 HOLLOW_EXPORT int hollow_set_soft_keyboard(int visible) { (void)visible; return 0; }
 HOLLOW_EXPORT int hollow_set_back_handler(int enabled) { (void)enabled; return 0; }
 
+/* ---------------------------------------------------------
+   Accessibility: OS text scale (GNOME text-scaling-factor / GTK Xft DPI or
+   HOLLOW_TEXT_SCALE) and high contrast (GNOME high-contrast / GTK theme name
+   or HOLLOW_HIGH_CONTRAST). The semantic tree is stored for inspection and
+   announcements are acknowledged; a live AT-SPI D-Bus provider is not wired
+   yet. hollow_a11y_poll_action is shared from hollow_core.c.
+   --------------------------------------------------------- */
+
+static int linux_env_flag(const char *name) {
+    const char *env = getenv(name);
+    if (!env || !*env) return -1;
+    return (env[0] == '1' || env[0] == 't' || env[0] == 'T' || env[0] == 'o' || env[0] == 'O') ? 1 : 0;
+}
+
+static float linux_query_text_scale(void) {
+    int env_scale = 0;
+    const char *env = getenv("HOLLOW_TEXT_SCALE");
+    if (env && *env) {
+        double v = atof(env);
+        if (v > 0.0) {
+            if (v < 0.5) v = 0.5;
+            if (v > 4.0) v = 4.0;
+            return (float)v;
+        }
+    }
+    double scale = 0.0;
+#if defined(HOLLOW_HAVE_GTK3)
+    /* GNOME/GTK text-scaling-factor from GSettings when the schema exists. */
+    GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+    if (source) {
+        GSettingsSchema *schema = g_settings_schema_source_lookup(source, "org.gnome.desktop.interface", TRUE);
+        if (schema) {
+            GSettings *settings = g_settings_new("org.gnome.desktop.interface");
+            if (settings) {
+                double factor = g_settings_get_double(settings, "text-scaling-factor");
+                if (factor > 0.0) scale = factor;
+                g_object_unref(settings);
+            }
+            g_settings_schema_unref(schema);
+        }
+    }
+    /* GTK Xft DPI: 1024 * 96 DPI is 100%. */
+    if (scale <= 0.0) {
+        GtkSettings *gtk = gtk_settings_get_default();
+        if (gtk) {
+            int dpi = 0;
+            g_object_get(gtk, "gtk-xft-dpi", &dpi, NULL);
+            if (dpi > 0) scale = (double)dpi / (1024.0 * 96.0);
+        }
+    }
+#endif
+    (void)env_scale;
+    if (scale <= 0.0) scale = 1.0;
+    if (scale < 0.5) scale = 0.5;
+    if (scale > 4.0) scale = 4.0;
+    return (float)scale;
+}
+
+static int linux_query_high_contrast(void) {
+    int env_flag = linux_env_flag("HOLLOW_HIGH_CONTRAST");
+    if (env_flag >= 0) return env_flag;
+    int high = 0;
+#if defined(HOLLOW_HAVE_GTK3)
+    GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+    if (source) {
+        GSettingsSchema *schema = g_settings_schema_source_lookup(source, "org.gnome.desktop.a11y.interface", TRUE);
+        if (schema) {
+            GSettings *settings = g_settings_new("org.gnome.desktop.a11y.interface");
+            if (settings) {
+                if (g_settings_get_boolean(settings, "high-contrast")) high = 1;
+                g_object_unref(settings);
+            }
+            g_settings_schema_unref(schema);
+        }
+        if (!high) {
+            GSettingsSchema *iface = g_settings_schema_source_lookup(source, "org.gnome.desktop.interface", TRUE);
+            if (iface) {
+                GSettings *settings = g_settings_new("org.gnome.desktop.interface");
+                if (settings) {
+                    char *theme = g_settings_get_string(settings, "gtk-theme");
+                    if (theme) {
+                        if (strstr(theme, "HighContrast") || strstr(theme, "High Contrast") ||
+                            strstr(theme, "highcontrast") || strstr(theme, "High-Contrast")) high = 1;
+                        g_free(theme);
+                    }
+                    g_object_unref(settings);
+                }
+                g_settings_schema_unref(iface);
+            }
+        }
+    }
+    if (!high) {
+        GtkSettings *gtk = gtk_settings_get_default();
+        if (gtk) {
+            char *theme = NULL;
+            g_object_get(gtk, "gtk-theme-name", &theme, NULL);
+            if (theme) {
+                if (strstr(theme, "HighContrast") || strstr(theme, "High Contrast") ||
+                    strstr(theme, "highcontrast") || strstr(theme, "High-Contrast")) high = 1;
+                g_free(theme);
+            }
+        }
+    }
+#endif
+    return high;
+}
+
+HOLLOW_EXPORT float hollow_get_text_scale(void) {
+    return linux_query_text_scale();
+}
+
+HOLLOW_EXPORT int hollow_get_high_contrast(void) {
+    return linux_query_high_contrast();
+}
+
+static char *linux_a11y_tree = NULL;
+static char *linux_a11y_announcement = NULL;
+
+HOLLOW_EXPORT int hollow_a11y_set_tree(const char *tree) {
+    if (!tree || !*tree) return 0;
+    char *copy = hollow_strdup(tree);
+    if (!copy) return 0;
+    free(linux_a11y_tree);
+    linux_a11y_tree = copy;
+    return 1;
+}
+
+HOLLOW_EXPORT int hollow_a11y_announce(const char *text, int priority) {
+    (void)priority;
+    if (!text || !*text) return 0;
+    char *copy = hollow_strdup(text);
+    if (!copy) return 0;
+    free(linux_a11y_announcement);
+    linux_a11y_announcement = copy;
+    return 1;
+}
+
 static int linux_pick_request_id = 0;
 
 HOLLOW_EXPORT int hollow_pick_file_async(int mode, const char *title, const char *filters, const char *default_name) {

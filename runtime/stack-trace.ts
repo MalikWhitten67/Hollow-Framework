@@ -114,7 +114,7 @@ function rewriteFrame(line: string, hideInternal: boolean): RewrittenFrame {
 export function normalizeStack(stack: string, options: NormalizeStackOptions = {}): string {
   const maxFrames = options.maxFrames ?? STACK_FRAME_LIMIT;
   const hideInternal = options.hideInternalFrames === true;
-  const source = stack.replace(/\n?/g, "\n");
+  const source = stack.replace(/\r\n?/g, "\n");
   const output: string[] = [];
   let frameCount = 0;
   let dropped = 0;

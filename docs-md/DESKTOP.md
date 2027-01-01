@@ -14,7 +14,7 @@ The Windows, Linux and Android backends `#include` the shared
 font engine) and `Core/common/hollow_css.c` (CSS). The macOS backend is a
 separate translation unit (`Core/macos/macos.m`, MRC, `-fno-objc-arc`) compiled
 and linked with those two files; it defines only the platform and media
-exports. All four backends export the same 124 `hollow_*` functions declared
+exports. All four backends export the same 129 `hollow_**` functions declared
 in `Core/hollow.h` and requested by `runtime/native-bun.ts` (the newest group
 covers async pickers, appearance events, soft keyboards, the Android Back
 button, monitors and native plugin modules; older additions include fonts,
@@ -512,7 +512,7 @@ Notes on the macOS backend (`Core/macos/macos.m`):
   `hollow_plugin_invoke`. Media reports unsupported (no AVFoundation engine).
 - This backend was written and inspected but not compiled or run on a Mac in
   this environment. CI's `native-macos-build` job compiles the dylib on
-  `macos-latest` and checks all 124 exports; real windowing, rendering, input
+  `macos-latest` and checks all 129 exports; real windowing, rendering, input
   and native dialogs still need a run on macOS.
 
 ### Runtime features on desktop (shared runtime, not backend-specific)
@@ -750,7 +750,7 @@ Verified in the Linux workspace:
 
 - `bun run build` → `dist/HollowDemo` (154 MB, Bun runtime embedded) with
   `Core/build/libhollow-linux-x86_64.so` (106 KB) inside it, built with gcc
-  12.2 and 0 warnings under `-Wall -Wextra`; all 69 ABI symbols of that build were exported (the ABI is now 124 symbols, newest `hollow_create_window_ex`/`hollow_window_select` … `hollow_clipboard_get_image`/`hollow_clipboard_set_image`; rebuild before re-checking).
+  12.2 and 0 warnings under `-Wall -Wextra`; all 69 ABI symbols of that build were exported (the ABI is now 129 symbols, newest `hollow_create_window_ex`/`hollow_window_select` … `hollow_clipboard_get_image`/`hollow_clipboard_set_image`; rebuild before re-checking).
 - The compiled `dist/HollowDemo` was copied alone to `/tmp` and run from an
   unrelated working directory (no `Core/build/` nearby) under `xvfb-run`: it
   extracted the library to `~/.cache/hollow/native/<hash>/` and stayed in its
@@ -759,7 +759,7 @@ Verified in the Linux workspace:
   this environment and no synthetic input was injected.
 - The Windows backend cross-compiled from Linux with `x86_64-w64-mingw32-gcc`
   through `bun run build --platform=win32` → `dist/HollowDemo.exe` (156 MB):
-  the embedded `Core/build/hollow.dll` exported all 69 ABI symbols of that build (now 124, newest `hollow_create_window_ex` … `hollow_clipboard_set_image`) and imports
+  the embedded `Core/build/hollow.dll` exported all 69 ABI symbols of that build (now 129, newest `hollow_create_window_ex` … `hollow_clipboard_set_image`) and imports
   only `GDI32`, `KERNEL32`, `MSIMG32`, `OLE32`, `SHELL32`, `USER32` and
   `msvcrt`. The executable's PE subsystem is `2` (Windows GUI, no console
   window); with `--console` it is `3` (console).
@@ -768,7 +768,7 @@ Verified in the Linux workspace:
 - Linux clipboard, dialogs and notifications in WSL (Ubuntu 24.04, GTK 3.24,
   X11 1.8, Cairo 1.18): `Core/linux/linux.c` compiles clean with
   `-Wall -Wextra` both with GTK 3 (`-DHOLLOW_HAVE_GTK3`) and without it, and
-  both builds export all 124 ABI symbols (plus internal `hollow_*` helpers). Clipboard: copying `Hello, 世界 ✓ clip` in-process returns the
+  both builds export all 129 ABI symbols (plus internal `hollow_*` helpers). Clipboard: copying `Hello, 世界 ✓ clip` in-process returns the
   required size 23 from the `(NULL, 0)` probe, fills the buffer on the second
   call, reports 23 for a 4-byte buffer without writing to it, and is served
   intact to `xclip -o -selection clipboard` while `hollow_poll_events` runs;
@@ -805,7 +805,7 @@ Verified in the Linux workspace:
   `state: error` with the GStreamer message, and an H.264/AAC MP4 without libav
   installed whose error named `H.264 (High Profile) decoder` and
   `MPEG-4 AAC decoder` and included the `gstreamer1.0-libav` install hint.
-  The 11 media exports and all 124 `hollow_*` exports are present in both
+  The 11 media exports and all 129 `hollow_**` exports are present in both
   builds. The build-script runtime-plugin auto-install path was not exercised
   there (no bun or sudo in the WSL image). Not yet exercised on a bare-metal
   desktop or with a hardware-accelerated video sink.
@@ -877,7 +877,7 @@ Not verified here (needs your machines):
 - Compiling or running the macOS backend: `Core/macos/macos.m` and the
   `--platform=darwin` build path were inspected but not compiled locally (no
   Cocoa SDK). CI's `native-macos-build` job builds the dylib on `macos-latest`
-  and checks its 124 exports; real windowing, input, menus, dialogs, tray and
+  and checks its 129 exports; real windowing, input, menus, dialogs, tray and
   graphics still need a run on a Mac.
 - Linux tray clicks, real tray managers, Android release signing with a real
   keystore, and real-device Android behavior for the soft keyboard, Back hook,

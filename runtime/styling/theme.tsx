@@ -1,6 +1,7 @@
 import { createContext } from "../jsx-runtime";
 import { useContext } from "../hooks";
 import type { HollowChild } from "../jsx-runtime";
+import { isHighContrast } from "../a11y-config";
 
 /**
  * Hollow's default design tokens. The default (light) set follows shadcn/ui's
@@ -147,6 +148,55 @@ export const darkTheme: HollowTheme = {
   radius: lightTheme.radius,
 };
 
+/**
+ * High-contrast token set used while the OS high-contrast setting (or the app's
+ * highContrast: "on" option) is active: black surfaces, white text/borders and
+ * bright yellow/cyan focus accents.
+ */
+export const highContrastTheme: HollowTheme = {
+  colors: {
+    background: "#000000",
+    foreground: "#ffffff",
+    card: "#000000",
+    cardForeground: "#ffffff",
+    popover: "#000000",
+    popoverForeground: "#ffffff",
+    primary: "#ffd400",
+    primaryForeground: "#000000",
+    secondary: "#1a1a1a",
+    secondaryForeground: "#ffffff",
+    muted: "#1a1a1a",
+    mutedForeground: "#f0f0f0",
+    accent: "#333333",
+    accentForeground: "#ffffff",
+    destructive: "#ff5c5c",
+    destructiveForeground: "#000000",
+    border: "#ffffff",
+    input: "#ffffff",
+    ring: "#00e5ff",
+    overlay: "rgba(0, 0, 0, 0.8)",
+    sidebar: "#000000",
+    sidebarForeground: "#ffffff",
+    sidebarPrimary: "#ffd400",
+    sidebarPrimaryForeground: "#000000",
+    sidebarAccent: "#333333",
+    sidebarAccentForeground: "#ffffff",
+    sidebarBorder: "#ffffff",
+    sidebarRing: "#00e5ff",
+    chart1: "#ffd400",
+    chart2: "#00e5ff",
+    chart3: "#ff8a00",
+    chart4: "#ff5cff",
+    chart5: "#7dff7d",
+  },
+  radius: lightTheme.radius,
+};
+
+/** Returns the high-contrast token set with the radius scale of `base`. */
+export function resolveAccessibleTheme(base: HollowTheme): HollowTheme {
+  return { colors: highContrastTheme.colors, radius: base.radius };
+}
+
 /** The token set components use when no ThemeProvider overrides it. */
 export const defaultTheme: HollowTheme = lightTheme;
 
@@ -199,16 +249,22 @@ export function ThemeProvider({
   children?: HollowChild;
 }) {
   const merged = mergeTheme(theme);
+  const effective = isHighContrast() ? resolveAccessibleTheme(merged) : merged;
   return (
-    <ThemeContext.Provider value={merged}>
-      <box style={{ display: "contents", ...themeCssVariables(merged) }}>
+    <ThemeContext.Provider value={effective}>
+      <box style={{ display: "contents", ...themeCssVariables(effective) }}>
         {children}
       </box>
     </ThemeContext.Provider>
   );
 }
 
-/** Reads the active token set. Defaults to the light theme. */
+/**
+ * Reads the active token set. Defaults to the light theme; while OS/app high
+ * contrast is active, returns the high-contrast palette with the active
+ * theme's radius scale.
+ */
 export function useTheme(): HollowTheme {
-  return useContext(ThemeContext);
+  const theme = useContext(ThemeContext);
+  return isHighContrast() ? resolveAccessibleTheme(theme) : theme;
 }

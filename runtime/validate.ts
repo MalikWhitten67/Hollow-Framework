@@ -60,7 +60,7 @@ const RUNTIME_HOST_PROPS: ReadonlySet<string> = new Set([
 /** Event handlers wired into LayoutNode by runtime/layout.ts. */
 const HOST_EVENT_HANDLERS: ReadonlySet<string> = new Set([
   "onBlur", "onFocus", "onClick", "onMouseDown", "onMouseMove", "onMouseUp",
-  "onMouseEnter", "onMouseLeave", "onWheel", "onKeyDown", "onKeyUp", "onTextInput",
+  "onMouseEnter", "onMouseLeave", "onWheel", "onKeyDown", "onKeyUp", "onTextInput", "onSetValue",
 ]);
 
 const STYLE_KEY_ALIASES: Record<string, string> = {
@@ -105,6 +105,7 @@ const PROP_ALIASES: Record<string, string> = {
   onkeydown: "onKeyDown",
   onkeyup: "onKeyUp",
   ontextinput: "onTextInput",
+  onsetvalue: "onSetValue",
   onfocus: "onFocus",
   onblur: "onBlur",
   "aria-label": "aria-label",

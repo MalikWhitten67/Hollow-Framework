@@ -519,3 +519,108 @@ export type { FetchOptions } from "./fetch";
 // Native modules / plugins
 export { loadNativeModule } from "./native-modules";
 export type { NativeModule, NativeModuleOptions } from "./native-modules";
+
+// Accessibility: configuration (text scale, high contrast, focus order/ring)
+export {
+  configureAccessibility,
+  resetAccessibilityConfig,
+  getAccessibilityConfig,
+  subscribeAccessibilityConfig,
+  setSystemAccessibility,
+  getSystemAccessibility,
+  getEffectiveTextScale,
+  isHighContrast,
+  getFocusConfig,
+  getFocusRingOptions,
+  areAnnouncementsEnabled,
+  isAuditEnabled,
+  DEFAULT_FOCUS_RING,
+} from "./a11y-config";
+export type {
+  AccessibilityConfig,
+  FocusConfig,
+  FocusRingOptions,
+  SystemAccessibilityState,
+  TextScaleSetting,
+  HighContrastSetting,
+  FocusOrderMode,
+  FocusRingStyle,
+  FocusRingVisibility,
+} from "./a11y-config";
+
+// Accessibility tree, announcements, live regions, settings hooks, native bridge
+export {
+  ACCESSIBILITY_ROLES,
+  A11Y_FLAG,
+  buildAccessibilityTree,
+  flattenAccessibilityTree,
+  findAccessibilityNode,
+  describeAccessibilityTree,
+  encodeAccessibilityTree,
+  serializeAccessibilityTree,
+  createAccessibilitySnapshot,
+  announce,
+  getAnnouncements,
+  clearAnnouncements,
+  subscribeAnnouncements,
+  useAnnouncements,
+  useAnnounce,
+  announceLiveRegions,
+  resetLiveRegions,
+  pollAccessibilitySettings,
+  refreshAccessibilitySettings,
+  getTextScale,
+  getHighContrast,
+  subscribeAccessibility,
+  onAccessibilityChange,
+  useTextScale,
+  useHighContrast,
+  useSystemAccessibility,
+  setAccessibilityNative,
+  getAccessibilityNative,
+  resetAccessibilityRuntime,
+  syncAccessibilityTree,
+  getLastAccessibilityTree,
+  pollAccessibilityActions,
+} from "./accessibility";
+export type {
+  AccessibilityRole,
+  AccessibilityState,
+  AccessibilityBounds,
+  AccessibilityNode,
+  AccessibilityTree,
+  BuildAccessibilityTreeOptions,
+  AnnouncementPriority,
+  Announcement,
+  AnnounceOptions,
+  AccessibilityNativeBridge,
+  AccessibilityAction,
+} from "./accessibility";
+
+// Accessibility audit (component tests and dev-time per-frame audit)
+export {
+  auditAccessibility,
+  formatAccessibilityAudit,
+  reportAccessibilityAudit,
+  useAccessibilityAudit,
+  auditFrameIfEnabled,
+} from "./a11y-audit";
+export type {
+  AccessibilityAuditSeverity,
+  AccessibilityAuditIssue,
+  AccessibilityAuditOptions,
+  AccessibilityAuditResult,
+} from "./a11y-audit";
+
+// Focus management helpers (scopes, ordering, focus-visible)
+export {
+  focusNodeById,
+  activateNodeById,
+  getFocusedId,
+  isFocusVisible,
+  setFocusVisible,
+  pushFocusScope,
+  popFocusScope,
+  getFocusScope,
+  clearFocusScopes,
+} from "./events";

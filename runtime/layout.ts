@@ -6,6 +6,7 @@ import { isOverlayNode } from "./stacking";
 import type { HollowKeyEvent, HollowTextInputEvent } from "./keyboard";
 import { setLayoutTree } from "./refs";
 import { reportLayoutOverflow } from "./validate";
+import { getEffectiveTextScale } from "./a11y-config";
 
 export type CursorType =
   | "default"
@@ -137,6 +138,46 @@ export interface LayoutNode {
   id?: string;
   focusable?: boolean;
   tabIndex?: number;
+  /** Explicit or implicit accessibility metadata (aria-* / role / labels / states). */
+  role?: string;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  ariaDescribedBy?: string;
+  ariaDescription?: string;
+  ariaValueNow?: number;
+  ariaValueMin?: number;
+  ariaValueMax?: number;
+  ariaValueText?: string;
+  ariaChecked?: boolean | "mixed";
+  ariaSelected?: boolean;
+  ariaDisabled?: boolean;
+  ariaExpanded?: boolean;
+  ariaPressed?: boolean | "mixed";
+  ariaRequired?: boolean;
+  ariaInvalid?: boolean | "grammar" | "spelling";
+  ariaHidden?: boolean;
+  ariaLive?: "off" | "polite" | "assertive";
+  ariaAtomic?: boolean;
+  ariaBusy?: boolean;
+  ariaModal?: boolean;
+  ariaReadOnly?: boolean;
+  ariaMultiline?: boolean;
+  ariaLevel?: number;
+  ariaHasPopup?: string;
+  ariaControls?: string;
+  ariaCurrent?: string;
+  title?: string;
+  placeholder?: string;
+  alt?: string;
+  htmlFor?: string;
+  href?: string;
+  inputType?: string;
+  /** Whether activation/interaction is disabled (props.disabled or aria-disabled). */
+  disabled?: boolean;
+  checked?: boolean | "mixed";
+  selected?: boolean;
+  /** Current control value as text (text inputs, textareas, selects). */
+  value?: string;
   onFocus?: () => void;
   onBlur?: () => void;
   onClick?: () => void;
@@ -153,6 +194,8 @@ export interface LayoutNode {
   onKeyDown?: (event: HollowKeyEvent) => void;
   onKeyUp?: (event: HollowKeyEvent) => void;
   onTextInput?: (text: string, event: HollowTextInputEvent) => void;
+  /** Replaces the whole value (used by assistive-technology ValuePattern set-value actions). */
+  onSetValue?: (value: string) => void;
   children: LayoutNode[];
 }
 
@@ -351,12 +394,13 @@ function getIntrinsicWidth(
   inheritedFontFamily?: string,
   inheritedFontWeight?: number
 ): number {
-  const cacheKey = `${inheritedFontSize}|${inheritedFontFamily ?? ""}|${inheritedFontWeight ?? ""}`;
+  const textScale = getEffectiveTextScale();
+  const cacheKey = `${inheritedFontSize}|${inheritedFontFamily ?? ""}|${inheritedFontWeight ?? ""}|${textScale}`;
   const cachedForNode = intrinsicWidthCache.get(node);
   const cached = cachedForNode?.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  const style = getStyle(node), fontSize = style.fontSize ?? inheritedFontSize, pad = getPadding(style);
+  const style = getStyle(node), baseFontSize = style.fontSize ?? inheritedFontSize, fontSize = baseFontSize * textScale, pad = getPadding(style);
   const fontFamily = (typeof style.fontFamily === "string" && style.fontFamily) ? style.fontFamily : inheritedFontFamily;
   const fontWeight = normalizeFontWeight(style.fontWeight) ?? inheritedFontWeight;
   const border = Math.max(0, style.borderWidth ?? 0);
@@ -383,9 +427,9 @@ function getIntrinsicWidth(
     let childWidth = 0;
     if (flexDir === "row" || flexDir === "row-reverse") {
       const gap = style.columnGap ?? style.gap ?? 0;
-      childWidth = children.reduce((sum, child) => sum + getIntrinsicWidth(child, fontSize, fontFamily, fontWeight), 0) + gap * Math.max(0, children.length - 1);
+      childWidth = children.reduce((sum, child) => sum + getIntrinsicWidth(child, baseFontSize, fontFamily, fontWeight), 0) + gap * Math.max(0, children.length - 1);
     } else {
-      childWidth = children.reduce((max, child) => Math.max(max, getIntrinsicWidth(child, fontSize, fontFamily, fontWeight)), 0);
+      childWidth = children.reduce((max, child) => Math.max(max, getIntrinsicWidth(child, baseFontSize, fontFamily, fontWeight)), 0);
     }
     const outer = Math.max(textWidth, childWidth) + pad.left + pad.right + border * 2;
     result = Math.min(getOuterMaxWidth(style), Math.max(getOuterMinWidth(style), outer));
@@ -650,6 +694,38 @@ function translateNode(node: LayoutNode, dx: number, dy: number): void {
   node.y += dy;
   for (const child of node.children) translateNode(child, dx, dy);
 }
+function rawProp(props: Record<string, unknown>, camel: string, kebab?: string): unknown {
+  if (props[camel] !== undefined) return props[camel];
+  return kebab !== undefined ? props[kebab] : undefined;
+}
+function propString(props: Record<string, unknown>, camel: string, kebab?: string): string | undefined {
+  const value = rawProp(props, camel, kebab);
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return undefined;
+}
+function propBool(props: Record<string, unknown>, camel: string, kebab?: string): boolean | undefined {
+  const value = rawProp(props, camel, kebab);
+  if (typeof value === "boolean") return value;
+  if (value === "true" || value === "") return true;
+  if (value === "false") return false;
+  return undefined;
+}
+function propTriState(props: Record<string, unknown>, camel: string, kebab?: string): boolean | "mixed" | undefined {
+  const value = rawProp(props, camel, kebab);
+  if (value === "mixed") return "mixed";
+  if (typeof value === "boolean") return value;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  return undefined;
+}
+function propNumber(props: Record<string, unknown>, camel: string, kebab?: string): number | undefined {
+  const value = rawProp(props, camel, kebab);
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) return Number(value);
+  return undefined;
+}
+
 function calculateNode(
   node: RenderNode,
   x: number,
@@ -668,7 +744,11 @@ function calculateNode(
   const pad = getPadding(style);
   const mar = getMargin(style);
 
-  const fontSize = style.fontSize ?? inheritedFontSize;
+  // Font sizes inherit as unscaled values; the OS/app text scale multiplies
+  // only the effective size so nesting never compounds the factor.
+  const baseFontSize = style.fontSize ?? inheritedFontSize;
+  const textScale = getEffectiveTextScale();
+  const fontSize = baseFontSize * textScale;
   const color = style.color ?? inheritedColor;
   const cursor = style.cursor ?? inheritedCursor;
   const fontFamily = typeof style.fontFamily === "string" && style.fontFamily
@@ -740,7 +820,7 @@ function calculateNode(
               ? getTextContent(child)
               : "";
           const cpad = getPadding(cStyle);
-          total += measureText(childText, cStyle.fontSize ?? fontSize,
+          total += measureText(childText, (cStyle.fontSize ?? baseFontSize) * textScale,
             (typeof cStyle.fontFamily === "string" && cStyle.fontFamily) ? cStyle.fontFamily : fontFamily,
             normalizeFontWeight(cStyle.fontWeight) ?? fontWeight
           ) + cpad.left + cpad.right + cMar.left + cMar.right;
@@ -748,7 +828,7 @@ function calculateNode(
           // Text/component children inside a content-sized row contribute their
           // measured intrinsic width instead of a fixed guess, so the box width
           // matches the width the parent row used to place it.
-          total += getIntrinsicWidth(child, fontSize, fontFamily, fontWeight) + cMar.left + cMar.right;
+          total += getIntrinsicWidth(child, baseFontSize, fontFamily, fontWeight) + cMar.left + cMar.right;
         }
       }
       boxWidth = total;
@@ -791,7 +871,7 @@ function calculateNode(
       const m = childMargins[i];
       natural.push(calculateNode(
         child, contentX + m.left, contentY + m.top,
-        contentWidth - m.left - m.right, fontSize, color, cursor,
+        contentWidth - m.left - m.right, baseFontSize, color, cursor,
         textDirection, whiteSpace, rawTextAlign,
         fontFamily, fontWeight
       ));
@@ -864,7 +944,7 @@ function calculateNode(
           const sizedChild = resizeNode(child, childStyle, { ...childStyle, height: targetHeight });
           layoutChild = calculateNode(
             sizedChild, contentX + m.left, childY,
-            Math.max(0, contentWidth - m.left - m.right), fontSize, color, cursor,
+            Math.max(0, contentWidth - m.left - m.right), baseFontSize, color, cursor,
             textDirection, whiteSpace, rawTextAlign,
             fontFamily, fontWeight
           );
@@ -945,7 +1025,7 @@ function calculateNode(
     const fixedWidths = elementChildren.map((child, i) => {
       const cStyle = getStyle(child);
       const cPad = getPadding(cStyle);
-      const intrinsicWidth = getIntrinsicWidth(child, fontSize, fontFamily, fontWeight);
+      const intrinsicWidth = getIntrinsicWidth(child, baseFontSize, fontFamily, fontWeight);
       const basis = getFlexBasis(cStyle,intrinsicWidth,"row",intrinsicWidth);
       if (basis !== undefined) return Math.min(getOuterMaxWidth(cStyle),Math.max(getOuterMinWidth(cStyle),basis));
       if (typeof cStyle.width === "number") {
@@ -962,7 +1042,7 @@ function calculateNode(
         // Include the border so bordered text boxes (e.g. outline buttons) get
         // their full width and the label does not wrap by a couple of pixels.
         const cBorder = Math.max(0, cStyle.borderWidth ?? 0);
-        return measureText(childText, cStyle.fontSize ?? fontSize,
+        return measureText(childText, (cStyle.fontSize ?? baseFontSize) * textScale,
           (typeof cStyle.fontFamily === "string" && cStyle.fontFamily) ? cStyle.fontFamily : fontFamily,
           normalizeFontWeight(cStyle.fontWeight) ?? fontWeight
         ) + cPad.left + cPad.right + cBorder * 2;
@@ -1084,7 +1164,7 @@ function calculateNode(
         childX,
         childY,
         childWidth,
-        fontSize,
+        baseFontSize,
         color,
         cursor,
         textDirection, whiteSpace, rawTextAlign,
@@ -1132,7 +1212,7 @@ function calculateNode(
           child.x,
           contentY + cMar.top,
           child.width,
-          fontSize,
+          baseFontSize,
           color,
           cursor,
           textDirection, whiteSpace, rawTextAlign,
@@ -1193,13 +1273,54 @@ function calculateNode(
       resizeNode(child, getStyle(child), childStyle),
       originX + (left ?? (right !== undefined ? containingW - right - (width ?? childStyle.width ?? 0) : 0)),
       originY + (top ?? (bottom !== undefined ? containingH - bottom - (height ?? childStyle.height ?? 0) : 0)),
-      width ?? containingW, fontSize, color, cursor,
+      width ?? containingW, baseFontSize, color, cursor,
       textDirection, whiteSpace, rawTextAlign,
       fontFamily, fontWeight
     );
     if (isOverlayNode(positioned)) positioned.overlayAnchorTop = top;
     children.push(positioned);
   }
+
+  const nodeProps = node.props ?? {};
+  const role = propString(nodeProps, "role");
+  const ariaLabel = propString(nodeProps, "ariaLabel", "aria-label");
+  const ariaLabelledBy = propString(nodeProps, "ariaLabelledBy", "aria-labelledby");
+  const ariaDescribedBy = propString(nodeProps, "ariaDescribedBy", "aria-describedby");
+  const ariaDescription = propString(nodeProps, "ariaDescription", "aria-description");
+  const ariaValueNow = propNumber(nodeProps, "ariaValueNow", "aria-valuenow");
+  const ariaValueMin = propNumber(nodeProps, "ariaValueMin", "aria-valuemin");
+  const ariaValueMax = propNumber(nodeProps, "ariaValueMax", "aria-valuemax");
+  const ariaValueText = propString(nodeProps, "ariaValueText", "aria-valuetext");
+  const ariaChecked = propTriState(nodeProps, "ariaChecked", "aria-checked");
+  const ariaSelected = propBool(nodeProps, "ariaSelected", "aria-selected");
+  const ariaDisabled = propBool(nodeProps, "ariaDisabled", "aria-disabled");
+  const ariaExpanded = propBool(nodeProps, "ariaExpanded", "aria-expanded");
+  const ariaPressed = propTriState(nodeProps, "ariaPressed", "aria-pressed");
+  const ariaRequired = propBool(nodeProps, "ariaRequired", "aria-required");
+  const rawInvalid = rawProp(nodeProps, "ariaInvalid", "aria-invalid");
+  const ariaInvalid: boolean | "grammar" | "spelling" | undefined =
+    rawInvalid === "grammar" || rawInvalid === "spelling" ? rawInvalid
+      : rawInvalid === true || rawInvalid === "true" || rawInvalid === "" ? true
+        : rawInvalid === false || rawInvalid === "false" ? false : undefined;
+  const ariaHidden = propBool(nodeProps, "ariaHidden", "aria-hidden");
+  const rawLive = propString(nodeProps, "ariaLive", "aria-live");
+  const ariaLive = rawLive === "polite" || rawLive === "assertive" || rawLive === "off" ? rawLive : undefined;
+  const ariaAtomic = propBool(nodeProps, "ariaAtomic", "aria-atomic");
+  const ariaBusy = propBool(nodeProps, "ariaBusy", "aria-busy");
+  const ariaModal = propBool(nodeProps, "ariaModal", "aria-modal");
+  const ariaReadOnly = propBool(nodeProps, "ariaReadOnly", "aria-readonly");
+  const ariaMultiline = propBool(nodeProps, "ariaMultiline", "aria-multiline");
+  const ariaLevel = propNumber(nodeProps, "ariaLevel", "aria-level");
+  const ariaHasPopup = propString(nodeProps, "ariaHasPopup", "aria-haspopup");
+  const ariaControls = propString(nodeProps, "ariaControls", "aria-controls");
+  const rawCurrent = rawProp(nodeProps, "ariaCurrent", "aria-current");
+  const ariaCurrent = typeof rawCurrent === "boolean" ? (rawCurrent ? "true" : undefined) : propString(nodeProps, "ariaCurrent", "aria-current");
+  const rawValue = nodeProps.value;
+  const value = typeof rawValue === "string" ? rawValue : typeof rawValue === "number" && Number.isFinite(rawValue) ? String(rawValue) : undefined;
+  const disabled = propBool(nodeProps, "disabled") === true || ariaDisabled === true;
+  const checked = propTriState(nodeProps, "checked") ?? ariaChecked;
+  const selected = propBool(nodeProps, "selected") ?? ariaSelected;
+  const nativeControl = node.type === "button" || node.type === "input" || node.type === "select" || node.type === "textarea" || node.type === "summary" || (node.type === "a" && typeof nodeProps.href === "string");
 
   return {
     type: node.type,
@@ -1242,8 +1363,45 @@ function calculateNode(
     transform: style.transform,
     transformOrigin: style.transformOrigin,
     id: typeof node.props.id === "string" ? node.props.id : undefined,
-    focusable: node.props.focusable === true || typeof node.props.tabIndex === "number",
+    focusable: node.props.focusable === true || (node.props.focusable !== false && disabled !== true && (typeof node.props.tabIndex === "number" || nativeControl)),
     tabIndex: typeof node.props.tabIndex === "number" ? node.props.tabIndex : 0,
+    role,
+    ariaLabel,
+    ariaLabelledBy,
+    ariaDescribedBy,
+    ariaDescription,
+    ariaValueNow,
+    ariaValueMin,
+    ariaValueMax,
+    ariaValueText,
+    ariaChecked,
+    ariaSelected,
+    ariaDisabled,
+    ariaExpanded,
+    ariaPressed,
+    ariaRequired,
+    ariaInvalid,
+    ariaHidden,
+    ariaLive,
+    ariaAtomic,
+    ariaBusy,
+    ariaModal,
+    ariaReadOnly,
+    ariaMultiline,
+    ariaLevel,
+    ariaHasPopup,
+    ariaControls,
+    ariaCurrent,
+    title: propString(nodeProps, "title"),
+    placeholder: propString(nodeProps, "placeholder"),
+    alt: propString(nodeProps, "alt"),
+    htmlFor: propString(nodeProps, "htmlFor", "for"),
+    href: propString(nodeProps, "href"),
+    inputType: propString(nodeProps, "inputType") ?? propString(nodeProps, "type"),
+    disabled,
+    checked,
+    selected,
+    value,
     onFocus: typeof node.props.onFocus === "function" ? (node.props.onFocus as () => void) : undefined,
     onBlur: typeof node.props.onBlur === "function" ? (node.props.onBlur as () => void) : undefined,
     onClick:
@@ -1267,6 +1425,10 @@ function calculateNode(
     onTextInput:
       typeof node.props.onTextInput === "function"
         ? (node.props.onTextInput as (text: string, event: HollowTextInputEvent) => void)
+        : undefined,
+    onSetValue:
+      typeof node.props.onSetValue === "function"
+        ? (node.props.onSetValue as (value: string) => void)
         : undefined,
     children,
   };

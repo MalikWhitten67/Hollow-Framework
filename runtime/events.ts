@@ -3,6 +3,7 @@ import { getScrollY, getScrollContainerY, getScrollContainerMax, applyScrollDelt
 import { isDragging } from "./scroll-drag";
 import type { HollowInputEvent } from "./keyboard";
 import { isOverlayNode } from "./stacking";
+import { getFocusConfig } from "./a11y-config";
 function containsPoint(node: LayoutNode, x: number, y: number): boolean {
   return x >= node.x && x < node.x + node.width && y >= node.y && y < node.y + node.height;
 }
@@ -130,16 +131,25 @@ function findScreenY(nodes:LayoutNode[],id:string|null,parentScrollY:number):num
 let focusedId: string | null = null;
 let hoveredId: string | null = null;
 let activeId: string | null = null;
+/** True while focus should show its ring (keyboard/programmatic focus, not pointer focus). */
+let focusVisible = true;
+/** Stack of modal focus scopes (container ids); Tab stays inside the top scope. */
+const focusScopes: string[] = [];
 /** Render paths of the hover chain (root -> hovered node), used to diff enter/leave. */
 let hoveredKeys: string[] = [];
 export function getFocusedId(): string | null { return focusedId; }
 export function getHoveredId(): string | null { return hoveredId; }
 export function getActiveId(): string | null { return activeId; }
+/** Whether the focus ring should be drawn (false after pointer focus, true after keyboard input). */
+export function isFocusVisible(): boolean { return focusVisible; }
+export function setFocusVisible(visible: boolean): void { focusVisible = visible === true; }
 /** Clears hover/active tracking (used between test trees and on reload). */
 export function resetInteractionState(): void {
   hoveredKeys = [];
   hoveredId = null;
   activeId = null;
+  focusVisible = true;
+  focusScopes.length = 0;
 }
 function nodeKey(node: LayoutNode): string {
   return node.path ?? (node.id ? "id:" + node.id : "");
@@ -181,8 +191,72 @@ export function updateInteractionState(nodes: LayoutNode[], x: number, y: number
   return changed;
 }
 function collectFocusable(nodes: LayoutNode[], out: LayoutNode[] = []): LayoutNode[] {
-  for (const node of nodes) { if (node.focusable && node.id) out.push(node); collectFocusable(node.children, out); }
+  for (const node of nodes) {
+    if (node.visibility === "hidden" || node.ariaHidden === true) continue;
+    if (node.focusable && node.id && node.disabled !== true) out.push(node);
+    collectFocusable(node.children, out);
+  }
   return out;
+}
+/** Collects tabbable nodes inside the active modal focus scope (or the whole tree). */
+function collectTabScope(nodes: LayoutNode[]): LayoutNode[] {
+  const scopeId = focusScopes.length > 0 ? focusScopes[focusScopes.length - 1] : null;
+  if (scopeId) {
+    const scope = findById(nodes, scopeId);
+    if (scope) return collectFocusable(scope.children);
+  }
+  return collectFocusable(nodes);
+}
+/** Pushes a modal focus scope: Tab navigation is confined to the container until popped. */
+export function pushFocusScope(containerId: string): void {
+  if (!containerId) return;
+  if (focusScopes[focusScopes.length - 1] !== containerId) focusScopes.push(containerId);
+}
+/** Pops a modal focus scope (the top one, or the matching container id when given). */
+export function popFocusScope(containerId?: string): void {
+  if (typeof containerId === "string") {
+    const index = focusScopes.lastIndexOf(containerId);
+    if (index >= 0) focusScopes.splice(index, 1);
+    return;
+  }
+  focusScopes.pop();
+}
+export function getFocusScope(): string | null {
+  return focusScopes.length > 0 ? focusScopes[focusScopes.length - 1] : null;
+}
+export function clearFocusScopes(): void { focusScopes.length = 0; }
+function orderFocusables(nodes: LayoutNode[]): LayoutNode[] {
+  const cfg = getFocusConfig();
+  let list = nodes;
+  if (cfg.order === "dom") {
+    list = [...nodes].sort((a, b) => (a.tabIndex ?? 0) - (b.tabIndex ?? 0));
+  } else if (cfg.order === "custom" && cfg.orderIds.length > 0) {
+    const rank = new Map<string, number>();
+    cfg.orderIds.forEach((id, index) => { if (!rank.has(id)) rank.set(id, index); });
+    const ordered = nodes.filter(node => node.id && rank.has(node.id));
+    ordered.sort((a, b) => (rank.get(a.id!) ?? 0) - (rank.get(b.id!) ?? 0));
+    const rest = nodes.filter(node => !(node.id && rank.has(node.id)));
+    list = [...ordered, ...rest];
+  }
+  return list;
+}
+/** Activates a node by id through its click handler (used by the a11y action bridge). */
+export function activateNodeById(nodes: LayoutNode[], id: string | null | undefined): boolean {
+  if (!id) return false;
+  const target = findById(nodes, id);
+  if (!target || target.disabled === true) return false;
+  if (typeof target.onClick !== "function") return false;
+  target.onClick();
+  return true;
+}
+/** Replaces a node's value through its onSetValue handler (assistive-technology set-value actions). */
+export function setNodeValueById(nodes: LayoutNode[], id: string | null | undefined, value: string): boolean {
+  if (!id) return false;
+  const target = findById(nodes, id);
+  if (!target || target.disabled === true) return false;
+  if (typeof target.onSetValue !== "function") return false;
+  target.onSetValue(value);
+  return true;
 }
 function findById(nodes: LayoutNode[], id: string | null): LayoutNode | null {
   if (!id) return null;
@@ -198,8 +272,22 @@ function setFocus(nodes: LayoutNode[], next: LayoutNode | null): void {
 /** Moves focus to a focusable node by id; returns false when no such focusable node exists. */
 export function focusNodeById(nodes: LayoutNode[], id: string | null | undefined): boolean {
   const target = findById(nodes, id ?? null);
-  if (!target || !target.focusable) return false;
+  if (!target || !target.focusable || target.disabled === true || target.ariaHidden === true) return false;
   setFocus(nodes, target);
+  return true;
+}
+/** Focuses the first focusable descendant of a container (modal initial focus, menu opening). */
+export function focusFirstInContainer(
+  nodes: LayoutNode[],
+  containerId: string | null | undefined,
+  options: { excludeId?: string } = {}
+): boolean {
+  if (!containerId) return false;
+  const container = findById(nodes, containerId);
+  if (!container) return false;
+  const focusables = collectFocusable(container.children).filter(node => node.id !== options.excludeId);
+  if (focusables.length === 0) return false;
+  setFocus(nodes, focusables[0]);
   return true;
 }
 /** Clears focus when `id` is the focused node (or when no id is given). */
@@ -213,9 +301,10 @@ export function isNodeFocused(id: string | null | undefined): boolean {
 export function dispatchClick(nodes: LayoutNode[], x: number, y: number): boolean {
   if (isDragging()) return false;
   const hit = findClickedNode(nodes, x, y, getScrollY());
+  focusVisible = false;
   if (!hit) { setFocus(nodes, null); return false; }
   const target = hit.node;
-  if (target.focusable) setFocus(nodes, target); else setFocus(nodes, null);
+  if (target.focusable && target.disabled !== true) setFocus(nodes, target); else setFocus(nodes, null);
   target.onMouseDown?.(x - target.x, y - hit.screenY, x, y);
   target.onClick?.(); return true;
 }
@@ -227,11 +316,20 @@ function findKeyboardTarget(nodes: LayoutNode[], event: HollowInputEvent): Layou
   return null;
 }
 export function dispatchKeyboard(nodes: LayoutNode[], event: HollowInputEvent): boolean {
+  if (event.type === "keydown") focusVisible = true;
   if (event.type === "keydown" && event.key === "Tab") {
-    const focusables = collectFocusable(nodes).filter(node => (node.tabIndex ?? 0) >= 0).sort((a, b) => (a.tabIndex ?? 0) - (b.tabIndex ?? 0));
+    const focusables = orderFocusables(collectTabScope(nodes).filter(node => (node.tabIndex ?? 0) >= 0));
     if (focusables.length) {
       const current = focusables.findIndex(node => node.id === focusedId), direction = event.shiftKey ? -1 : 1;
-      const nextIndex = current < 0 ? (direction > 0 ? 0 : focusables.length - 1) : (current + direction + focusables.length) % focusables.length;
+      let nextIndex: number;
+      if (current < 0) nextIndex = direction > 0 ? 0 : focusables.length - 1;
+      else {
+        nextIndex = current + direction;
+        if (nextIndex < 0 || nextIndex >= focusables.length) {
+          if (!getFocusConfig().wrap) return true;
+          nextIndex = (nextIndex + focusables.length) % focusables.length;
+        }
+      }
       setFocus(nodes, focusables[nextIndex]); return true;
     }
   }

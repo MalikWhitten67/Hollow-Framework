@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hollow — a heroic native UI runtime for TypeScript</title>
-<meta name="description" content="Hollow is a native desktop UI runtime for TypeScript and JSX. Real CSS, layout and events rendered straight to Windows, Linux and Android through a 124-symbol C ABI.">
+<meta name="description" content="Hollow is a native desktop UI runtime for TypeScript and JSX. Real CSS, layout and events rendered straight to Windows, Linux and Android through a 129-symbol C ABI.">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 2 44 18 58 14 52 30 60 40 44 42 40 60 32 48 24 60 20 42 4 40 12 30 6 14 20 18Z' fill='%237dd3fc'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/styles.css">
@@ -84,7 +84,7 @@
             <p class="hero-lead">
               a <span class="hl">native ui runtime</span> for typescript and jsx.<br>
               real css, layout, events and painting go straight to
-              <span class="hl">windows, linux, macos &amp; android</span> through one <span class="hl">124-symbol c abi</span>.
+              <span class="hl">windows, linux, macos &amp; android</span> through one <span class="hl">129-symbol c abi</span>.
               <span class="dim">no chromium. no webview. no browser engine inside your window.</span>
             </p>
 
@@ -139,10 +139,10 @@
                   </g>
                 </svg>
                 <span>Start building</span>
-                <span class="gem-chip">v0.6.0</span>
+                <span class="gem-chip">v0.7.0</span>
               </a>
               <a class="text-link" href="components.html">component reference <span aria-hidden="true">&#8599;</span></a>
-              <span class="cta-count"><b data-total-components>53</b> entries &middot; <b>124</b> abi symbols &middot; <b>430</b> tests</span>
+              <span class="cta-count"><b data-total-components>53</b> entries &middot; <b>129</b> abi symbols &middot; <b>458</b> tests</span>
             </div>
           </div>
         </div>
@@ -263,9 +263,9 @@
       <div class="band-body">
         <div class="headlines">
           <p><span class="stamp">no chromium</span> no webview, no electron, no browser engine inside your window.</p>
-          <p><span class="stamp">124 symbols</span> one c abi shared by the windows, linux, macos and android backends &mdash; nothing renamed, nothing dropped.</p>
+          <p><span class="stamp">129 symbols</span> one c abi shared by the windows, linux, macos and android backends &mdash; nothing renamed, nothing dropped.</p>
           <p><span class="stamp">~50 mb</span> single-file trimmed aot executable, measured on linux x64 with bun 1.5.0.</p>
-          <p><span class="stamp">430 tests</span> across 30 files on a stub backend &mdash; no native library needed to run them.</p>
+          <p><span class="stamp">458 tests</span> across 31 files on a stub backend &mdash; no native library needed to run them.</p>
         </div>
 
         <div class="stat-panel" data-tabs>
@@ -304,41 +304,41 @@
               <div class="metric-row best">
                 <span class="metric-name"><code>Core/hollow.h</code></span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">124</span>
-                <span class="metric-ratio">124/124</span>
+                <span class="metric-val">129</span>
+                <span class="metric-ratio">129/129</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">windows backend</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">124</span>
-                <span class="metric-ratio">124/124</span>
+                <span class="metric-val">129</span>
+                <span class="metric-ratio">129/129</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">linux backend</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">124</span>
-                <span class="metric-ratio">124/124</span>
+                <span class="metric-val">129</span>
+                <span class="metric-ratio">129/129</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">android backend</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">124</span>
-                <span class="metric-ratio">124/124</span>
+                <span class="metric-val">129</span>
+                <span class="metric-ratio">129/129</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">macos backend</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">124</span>
-                <span class="metric-ratio">124/124</span>
+                <span class="metric-val">129</span>
+                <span class="metric-ratio">129/129</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">quickjs + stubs</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
-                <span class="metric-val">124</span>
-                <span class="metric-ratio">124/124</span>
+                <span class="metric-val">129</span>
+                <span class="metric-ratio">129/129</span>
               </div>
             </div>
-            <p class="metric-note"><b>one abi, every backend.</b> windows, linux, macos, android, the quickjs bridge and the test stub backend all expose the same 124 <code>hollow_*</code> symbols &mdash; the newest include <code>hollow_pick_file_async</code>, <code>hollow_list_monitors</code>, <code>hollow_native_module_load</code>, <code>hollow_get_system_theme</code> and <code>hollow_set_back_handler</code> for async pickers, monitors, native plugins, appearance events, soft keyboards and the Android Back button.</p>
+            <p class="metric-note"><b>one abi, every backend.</b> windows, linux, macos, android, the quickjs bridge and the test stub backend all expose the same 129 <code>hollow_*</code> symbols &mdash; the newest include <code>hollow_a11y_set_tree</code>, <code>hollow_a11y_announce</code>, <code>hollow_a11y_poll_action</code>, <code>hollow_get_text_scale</code> and <code>hollow_get_high_contrast</code> for the accessibility tree, announcements, assistive-technology actions, OS text scaling and high contrast.</p>
           </div>
 
           <div class="metric-pane" id="facts-tests" role="tabpanel" aria-labelledby="facts-tab-tests" data-pane="tests" hidden>
@@ -347,31 +347,31 @@
                 <span class="metric-name">platform, windows &amp; devtools</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:100%"></i></span>
                 <span class="metric-val">120</span>
-                <span class="metric-ratio">28%</span>
+                <span class="metric-ratio">26%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">css, layout &amp; transforms</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:67%"></i></span>
                 <span class="metric-val">80</span>
-                <span class="metric-ratio">19%</span>
+                <span class="metric-ratio">17%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">components, forms &amp; data</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:62%"></i></span>
                 <span class="metric-val">74</span>
-                <span class="metric-ratio">17%</span>
+                <span class="metric-ratio">16%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">framework core</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:51%"></i></span>
                 <span class="metric-val">61</span>
-                <span class="metric-ratio">14%</span>
+                <span class="metric-ratio">13%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">media &amp; fullscreen</span>
                 <span class="metric-bar"><i class="metric-fill" style="--w:31%"></i></span>
                 <span class="metric-val">37</span>
-                <span class="metric-ratio">9%</span>
+                <span class="metric-ratio">8%</span>
               </div>
               <div class="metric-row">
                 <span class="metric-name">storage</span>
@@ -385,8 +385,14 @@
                 <span class="metric-val">28</span>
                 <span class="metric-ratio">6%</span>
               </div>
+              <div class="metric-row">
+                <span class="metric-name">accessibility</span>
+                <span class="metric-bar"><i class="metric-fill" style="--w:23%"></i></span>
+                <span class="metric-val">28</span>
+                <span class="metric-ratio">6%</span>
+              </div>
             </div>
-            <p class="metric-note"><b>430 tests across 30 files</b> on a stub backend &mdash; no native library needed to run them. bars show tests per area; the highlighted row is the largest group. css/layout/transforms = 80 (45 css features, 25 transforms, 10 rounded clips); components = 74; framework core = 61; platform/tools/devtools/windows = 120 (98 platform/tooling/devtools incl. 2 installer packaging, 22 section G appearance/display/fs/fetch/native-module/picker/keyboard tests, 10 runtime validation diagnostics, 8 readable stack traces and 6 generated API reference tests, plus 22 windows/lifecycle/deep links/dnd); media = 37; storage = 30; fonts, SVG &amp; images = 28 (6 font plumbing, 15 images/SVG/decoders, 7 QuickJS host/fs/fetch/modules).</p>
+            <p class="metric-note"><b>458 tests across 31 files</b> on a stub backend &mdash; no native library needed to run them. bars show tests per area; the highlighted row is the largest group. css/layout/transforms = 80 (45 css features, 25 transforms, 10 rounded clips); components = 74; framework core = 61; platform/tools/devtools/windows = 120 (98 platform/tooling/devtools incl. 2 installer packaging, 22 section G appearance/display/fs/fetch/native-module/picker/keyboard tests, 10 runtime validation diagnostics, 8 readable stack traces and 6 generated API reference tests, plus 22 windows/lifecycle/deep links/dnd); media = 37; storage = 30; fonts, SVG &amp; images = 28 (6 font plumbing, 15 images/SVG/decoders, 7 QuickJS host/fs/fetch/modules); accessibility = 28 (test/accessibility.test.tsx: config, text scaling/high contrast/focus ring, tree/encodings, announcements/live regions, native bridge/settings/actions, audit rules, focus order/scopes and component keyboard/ARIA checks).</p>
           </div>
         </div>
       </div>
@@ -434,6 +440,11 @@
             <span class="feature-num">06 / debug</span>
             <h3>Dev loop built in</h3>
             <p>hot reload that keeps your window, an in-window error overlay, an f12 component and layout inspector, an f3 performance hud, actionable prop / style / overflow diagnostics, source-mapped readable stack traces and crash logs on disk.</p>
+          </div>
+          <div class="feature">
+            <span class="feature-num">07 / access</span>
+            <h3>Accessibility built in</h3>
+            <p>accessibility tree export (<code>hollow-a11y-v1</code>) with a live Windows UIA provider, screen-reader announcements, OS text scaling and high contrast, configurable focus order and ring, and an audit for component tests.</p>
           </div>
         </div>
       </div>
@@ -598,8 +609,8 @@ bun run dev</code></pre>
       </div>
     </div>
     <div class="footer-bottom">
-      <span>Hollow v0.6.0 &middot; early pre-alpha</span>
-      <span>124 ABI symbols &middot; 430 tests &middot; Windows / Linux / macOS / Android</span>
+      <span>Hollow v0.7.0 &middot; early pre-alpha</span>
+      <span>129 ABI symbols &middot; 458 tests &middot; Windows / Linux / macOS / Android</span>
     </div>
   </div>
 </footer>

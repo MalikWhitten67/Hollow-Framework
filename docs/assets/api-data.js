@@ -601,7 +601,7 @@ window.HOLLOW_API = {
       "module": "runtime/components/primitives.tsx",
       "summary": "",
       "deprecated": false,
-      "signature": "function Button({ children, onClick, disabled, variant, size, id, ref, onFocus, onBlur, onKeyDown, style }: ButtonProps): any"
+      "signature": "function Button({ children, onClick, disabled, variant, size, id, ref, onFocus, onBlur, onKeyDown, style, \"aria-label\": ariaLabel, \"aria-expanded\": ariaExpanded, \"aria-haspopup\": ariaHasPopup, \"aria-controls\": ariaControls, \"aria-pressed\": ariaPressed, \"aria-describedby\": ariaDescribedBy, \"aria-current\": ariaCurrent }: ButtonProps): any"
     },
     {
       "id": "ButtonProps",
@@ -676,6 +676,48 @@ window.HOLLOW_API = {
         {
           "name": "style",
           "type": "Record<string, unknown>",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "aria-label",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "aria-expanded",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "aria-haspopup",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "aria-controls",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "aria-pressed",
+          "type": "boolean | \"mixed\"",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "aria-describedby",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "aria-current",
+          "type": "string",
           "optional": true,
           "description": ""
         }
@@ -4388,6 +4430,708 @@ window.HOLLOW_API = {
       ]
     },
     {
+      "id": "A11Y_FLAG",
+      "name": "A11Y_FLAG",
+      "kind": "constant",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "const A11Y_FLAG: { readonly disabled: 1; readonly selected: 2; readonly checked: 4; readonly mixed: 8; readonly expanded: 16; readonly collapsed: 32; readonly required: 64; readonly invalid: 128; readonly readOnly: 256; readonly hidden: 512; readonly busy: 1024; readonly modal: 2048; readonly focused: 4096; readonly focusable: 8192; readonly pressed: 16384; readonly pressedMixed: 32768; readonly current: 65536; readonly hasPopup: 131072; readonly atomic: 262144; }"
+    },
+    {
+      "id": "ACCESSIBILITY_ROLES",
+      "name": "ACCESSIBILITY_ROLES",
+      "kind": "constant",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Every WAI-ARIA role accepted by the accessibility tree and audit.",
+      "deprecated": false,
+      "signature": "const ACCESSIBILITY_ROLES: readonly AccessibilityRole[]"
+    },
+    {
+      "id": "AccessibilityAction",
+      "name": "AccessibilityAction",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AccessibilityAction",
+      "members": [
+        {
+          "name": "action",
+          "type": "string",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "value",
+          "type": "string | number",
+          "optional": true,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "AccessibilityAuditIssue",
+      "name": "AccessibilityAuditIssue",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/a11y-audit.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AccessibilityAuditIssue",
+      "members": [
+        {
+          "name": "rule",
+          "type": "string",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "severity",
+          "type": "AccessibilityAuditSeverity",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "AccessibilityAuditOptions",
+      "name": "AccessibilityAuditOptions",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/a11y-audit.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AccessibilityAuditOptions",
+      "members": [
+        {
+          "name": "minTargetSize",
+          "type": "number",
+          "optional": true,
+          "description": "Minimum interactive target size in pixels (default 24, WCAG 2.2 AA)."
+        },
+        {
+          "name": "contrast",
+          "type": "boolean",
+          "optional": true,
+          "description": "Check text contrast against the nearest opaque background (default true)."
+        }
+      ]
+    },
+    {
+      "id": "AccessibilityAuditResult",
+      "name": "AccessibilityAuditResult",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/a11y-audit.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AccessibilityAuditResult",
+      "members": [
+        {
+          "name": "issues",
+          "type": "AccessibilityAuditIssue[]",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "errorCount",
+          "type": "number",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "warningCount",
+          "type": "number",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "ok",
+          "type": "boolean",
+          "optional": false,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "AccessibilityAuditSeverity",
+      "name": "AccessibilityAuditSeverity",
+      "kind": "type",
+      "group": "core",
+      "module": "runtime/a11y-audit.ts",
+      "summary": "",
+      "deprecated": false,
+      "typeText": "type AccessibilityAuditSeverity = \"error\" | \"info\" | \"warning\""
+    },
+    {
+      "id": "AccessibilityBounds",
+      "name": "AccessibilityBounds",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AccessibilityBounds",
+      "members": [
+        {
+          "name": "x",
+          "type": "number",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": false,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "AccessibilityConfig",
+      "name": "AccessibilityConfig",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AccessibilityConfig",
+      "members": [
+        {
+          "name": "textScale",
+          "type": "TextScaleSetting",
+          "optional": true,
+          "description": "App text scale: \"system\" follows the OS text scaling factor; a number multiplies every font size."
+        },
+        {
+          "name": "highContrast",
+          "type": "HighContrastSetting",
+          "optional": true,
+          "description": "High contrast: \"system\" follows the OS setting, \"on\"/\"off\" force it."
+        },
+        {
+          "name": "focus",
+          "type": "FocusConfig",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "announcements",
+          "type": "boolean",
+          "optional": true,
+          "description": "Forward announce() calls and live-region changes to the native screen reader bridge (default true)."
+        },
+        {
+          "name": "audit",
+          "type": "boolean",
+          "optional": true,
+          "description": "Run the accessibility audit after every render and report issues as diagnostics (default false)."
+        }
+      ]
+    },
+    {
+      "id": "AccessibilityNativeBridge",
+      "name": "AccessibilityNativeBridge",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AccessibilityNativeBridge",
+      "members": [
+        {
+          "name": "setTree",
+          "type": "(encoded: string) => void",
+          "optional": true,
+          "description": "Sends the encoded \"native\" tree to the platform accessibility provider."
+        },
+        {
+          "name": "announce",
+          "type": "(text: string, priority: AnnouncementPriority) => void",
+          "optional": true,
+          "description": "Raises a screen reader announcement (polite or assertive)."
+        },
+        {
+          "name": "pollAction",
+          "type": "() => string | null",
+          "optional": true,
+          "description": "Pops one queued assistive-technology action as JSON (focus/invoke/select/toggle/expand/collapse/setvalue)."
+        },
+        {
+          "name": "getTextScale",
+          "type": "() => number",
+          "optional": true,
+          "description": "Reads the OS text scale factor (1 = 100%)."
+        },
+        {
+          "name": "getHighContrast",
+          "type": "() => boolean",
+          "optional": true,
+          "description": "Reads whether the OS high-contrast setting is on."
+        }
+      ]
+    },
+    {
+      "id": "AccessibilityNode",
+      "name": "AccessibilityNode",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AccessibilityNode",
+      "members": [
+        {
+          "name": "id",
+          "type": "string",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "states",
+          "type": "AccessibilityState",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "bounds",
+          "type": "AccessibilityBounds",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "focusable",
+          "type": "boolean",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "tabIndex",
+          "type": "number",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "level",
+          "type": "number",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "min",
+          "type": "number",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "max",
+          "type": "number",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "now",
+          "type": "number",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "live",
+          "type": "\"polite\" | \"assertive\"",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "atomic",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "actions",
+          "type": "string[]",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "describedBy",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "controls",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "children",
+          "type": "AccessibilityNode[]",
+          "optional": false,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "AccessibilityRole",
+      "name": "AccessibilityRole",
+      "kind": "type",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "typeText": "type AccessibilityRole = \"link\" | \"row\" | \"search\" | \"time\" | \"tree\" | \"alert\" | \"alertdialog\" | \"application\" | \"article\" | \"banner\" | \"blockquote\" | \"button\" | \"caption\" | \"cell\" | \"checkbox\" | \"code\" | \"columnheader\" | \"combobox\" | \"complementary\" | \"contentinfo\" | \"definition\" | \"deletion\" | \"dialog\" | \"directory\" | \"document\" | \"emphasis\" | \"feed\" | \"figure\" | \"form\" | \"generic\" | \"grid\" | \"gridcell\" | \"group\" | \"heading\" | \"img\" | \"insertion\" | \"list\" | \"listbox\" | \"listitem\" | \"log\" | \"main\" | \"marquee\" | \"math\" | \"menu\" | \"menubar\" | \"menuitem\" | \"menuitemcheckbox\" | \"menuitemradio\" | \"meter\" | \"navigation\" | \"note\" | \"option\" | \"paragraph\" | \"progressbar\" | \"radio\" | \"radiogroup\" | \"region\" | \"rowgroup\" | \"rowheader\" | \"scrollbar\" | \"searchbox\" | \"separator\" | \"slider\" | \"spinbutton\" | \"status\" | \"strong\" | \"subscript\" | \"superscript\" | \"switch\" | \"tab\" | \"table\" | \"tablist\" | \"tabpanel\" | \"term\" | \"textbox\" | \"timer\" | \"toolbar\" | \"tooltip\" | \"treegrid\" | \"treeitem\""
+    },
+    {
+      "id": "AccessibilityState",
+      "name": "AccessibilityState",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AccessibilityState",
+      "members": [
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "selected",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "checked",
+          "type": "boolean | \"mixed\"",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "expanded",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "pressed",
+          "type": "boolean | \"mixed\"",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "invalid",
+          "type": "boolean | \"grammar\" | \"spelling\"",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "hidden",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "busy",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "modal",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "current",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "focused",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "hasPopup",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "AccessibilityTree",
+      "name": "AccessibilityTree",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AccessibilityTree",
+      "members": [
+        {
+          "name": "version",
+          "type": "1",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "root",
+          "type": "AccessibilityNode[]",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "focusedId",
+          "type": "string",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "textScale",
+          "type": "number",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "highContrast",
+          "type": "boolean",
+          "optional": false,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "activateNodeById",
+      "name": "activateNodeById",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/events.ts",
+      "summary": "Activates a node by id through its click handler (used by the a11y action bridge).",
+      "deprecated": false,
+      "signature": "function activateNodeById(nodes: LayoutNode[], id: string | null | undefined): boolean"
+    },
+    {
+      "id": "announce",
+      "name": "announce",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Announces a message to screen readers (native bridge) and records it in the shared announcement history (capped at the last 50 entries).",
+      "deprecated": false,
+      "signature": "function announce(message: string, options?: AnnounceOptions): Announcement"
+    },
+    {
+      "id": "announceLiveRegions",
+      "name": "announceLiveRegions",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Diffs live-region text against the previous call and announces changed non-empty content. First sightings only record a baseline. Returns the announcements that were made.",
+      "deprecated": false,
+      "signature": "function announceLiveRegions(layout: LayoutNode[]): Announcement[]"
+    },
+    {
+      "id": "Announcement",
+      "name": "Announcement",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface Announcement",
+      "members": [
+        {
+          "name": "id",
+          "type": "number",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "priority",
+          "type": "AnnouncementPriority",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "time",
+          "type": "number",
+          "optional": false,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "AnnouncementPriority",
+      "name": "AnnouncementPriority",
+      "kind": "type",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "typeText": "type AnnouncementPriority = \"polite\" | \"assertive\""
+    },
+    {
+      "id": "AnnounceOptions",
+      "name": "AnnounceOptions",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface AnnounceOptions",
+      "members": [
+        {
+          "name": "priority",
+          "type": "AnnouncementPriority",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "optional": true,
+          "description": "Optional origin identifier (for example \"toast\" or a live region id)."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "areAnnouncementsEnabled",
+      "name": "areAnnouncementsEnabled",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "Whether announcements should be forwarded to the native bridge.",
+      "deprecated": false,
+      "signature": "function areAnnouncementsEnabled(): boolean"
+    },
+    {
       "id": "assignRef",
       "name": "assignRef",
       "kind": "function",
@@ -4398,6 +5142,26 @@ window.HOLLOW_API = {
       "signature": "function assignRef<T>(ref: Ref<T> | null | undefined, value: T | null): void"
     },
     {
+      "id": "auditAccessibility",
+      "name": "auditAccessibility",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-audit.ts",
+      "summary": "Runs the accessibility audit rules against a layout tree: interactive-name, interactive-role, interactive-focusable, textbox-label, aria-valid, aria-references, heading-order, duplicate-id, hidden-focusable, small-target, contrast and positive-tabindex.",
+      "deprecated": false,
+      "signature": "function auditAccessibility(layout: LayoutNode[], options?: AccessibilityAuditOptions): AccessibilityAuditResult"
+    },
+    {
+      "id": "auditFrameIfEnabled",
+      "name": "auditFrameIfEnabled",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-audit.ts",
+      "summary": "Per-frame audit entry used by the window runtime when config.audit is enabled.",
+      "deprecated": false,
+      "signature": "function auditFrameIfEnabled(layout: LayoutNode[]): AccessibilityAuditResult | null"
+    },
+    {
       "id": "batchUpdates",
       "name": "batchUpdates",
       "kind": "function",
@@ -4406,6 +5170,86 @@ window.HOLLOW_API = {
       "summary": "Groups state updates into one scheduled render.",
       "deprecated": false,
       "signature": "function batchUpdates<T>(updates: () => T): T"
+    },
+    {
+      "id": "buildAccessibilityTree",
+      "name": "buildAccessibilityTree",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Builds the semantic accessibility tree from a positioned layout tree.",
+      "deprecated": false,
+      "signature": "function buildAccessibilityTree(layout: LayoutNode[], options?: BuildAccessibilityTreeOptions): AccessibilityTree"
+    },
+    {
+      "id": "BuildAccessibilityTreeOptions",
+      "name": "BuildAccessibilityTreeOptions",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface BuildAccessibilityTreeOptions",
+      "members": [
+        {
+          "name": "focusedId",
+          "type": "string",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "textScale",
+          "type": "number",
+          "optional": true,
+          "description": ""
+        },
+        {
+          "name": "highContrast",
+          "type": "boolean",
+          "optional": true,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "clearAnnouncements",
+      "name": "clearAnnouncements",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function clearAnnouncements(): void"
+    },
+    {
+      "id": "clearFocusScopes",
+      "name": "clearFocusScopes",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/events.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function clearFocusScopes(): void"
+    },
+    {
+      "id": "configureAccessibility",
+      "name": "configureAccessibility",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "Merges accessibility settings into the app-wide configuration. Only the provided keys change; nested focus/ring objects merge over the previous values (pass ring: { style: \"none\" } to disable the built-in focus ring).",
+      "deprecated": false,
+      "signature": "function configureAccessibility(next: AccessibilityConfig | null | undefined): void"
+    },
+    {
+      "id": "createAccessibilitySnapshot",
+      "name": "createAccessibilitySnapshot",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Convenience snapshot for component tests: tree, text dump and JSON.",
+      "deprecated": false,
+      "signature": "function createAccessibilitySnapshot(layout: LayoutNode[], options?: BuildAccessibilityTreeOptions): { tree: AccessibilityTree; description: string; json: string; }"
     },
     {
       "id": "createContext",
@@ -4446,6 +5290,26 @@ window.HOLLOW_API = {
       "summary": "",
       "deprecated": false,
       "signature": "function createPortalRoot(): PortalRoot"
+    },
+    {
+      "id": "DEFAULT_FOCUS_RING",
+      "name": "DEFAULT_FOCUS_RING",
+      "kind": "constant",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "const DEFAULT_FOCUS_RING: Required<FocusRingOptions>"
+    },
+    {
+      "id": "describeAccessibilityTree",
+      "name": "describeAccessibilityTree",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Human-readable indented dump of a tree (also used for `serialize(..., \"text\")`).",
+      "deprecated": false,
+      "signature": "function describeAccessibilityTree(tree: AccessibilityTree | AccessibilityNode[]): string"
     },
     {
       "id": "DirEntry",
@@ -4490,6 +5354,16 @@ window.HOLLOW_API = {
       ]
     },
     {
+      "id": "encodeAccessibilityTree",
+      "name": "encodeAccessibilityTree",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Encodes the tree in the compact line format understood by the native bridges: a \"hollow-a11y-v1\" header followed by one record per node with \\x1f-separated fields: index, parent, id, role, name, description, value, flags, x, y, width, height, actions, tabIndex, level, min, max, now, live.",
+      "deprecated": false,
+      "signature": "function encodeAccessibilityTree(tree: AccessibilityTree): string"
+    },
+    {
       "id": "FileStat",
       "name": "FileStat",
       "kind": "interface",
@@ -4530,6 +5404,160 @@ window.HOLLOW_API = {
           "description": ""
         }
       ]
+    },
+    {
+      "id": "findAccessibilityNode",
+      "name": "findAccessibilityNode",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Finds the first node with the given id.",
+      "deprecated": false,
+      "signature": "function findAccessibilityNode(tree: AccessibilityTree | AccessibilityNode[], id: string): AccessibilityNode | null"
+    },
+    {
+      "id": "flattenAccessibilityTree",
+      "name": "flattenAccessibilityTree",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Flattens the tree (or a list of nodes) in depth-first pre-order.",
+      "deprecated": false,
+      "signature": "function flattenAccessibilityTree(tree: AccessibilityTree | AccessibilityNode[]): AccessibilityNode[]"
+    },
+    {
+      "id": "FocusConfig",
+      "name": "FocusConfig",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface FocusConfig",
+      "members": [
+        {
+          "name": "order",
+          "type": "FocusOrderMode",
+          "optional": true,
+          "description": "Tab order: \"dom\" (default) visits positive tabIndex values first in ascending tabIndex order, then tabIndex 0 nodes in tree order; \"tree\" follows pure tree order; \"custom\" visits orderIds first, then the remaining nodes in tree order."
+        },
+        {
+          "name": "orderIds",
+          "type": "string[]",
+          "optional": true,
+          "description": "Node ids visited first when order is \"custom\"."
+        },
+        {
+          "name": "wrap",
+          "type": "boolean",
+          "optional": true,
+          "description": "Wrap from the last focusable back to the first (default true)."
+        },
+        {
+          "name": "ring",
+          "type": "FocusRingOptions",
+          "optional": true,
+          "description": "Focus ring appearance."
+        }
+      ]
+    },
+    {
+      "id": "focusNodeById",
+      "name": "focusNodeById",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/events.ts",
+      "summary": "Moves focus to a focusable node by id; returns false when no such focusable node exists.",
+      "deprecated": false,
+      "signature": "function focusNodeById(nodes: LayoutNode[], id: string | null | undefined): boolean"
+    },
+    {
+      "id": "FocusOrderMode",
+      "name": "FocusOrderMode",
+      "kind": "type",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "",
+      "deprecated": false,
+      "typeText": "type FocusOrderMode = \"dom\" | \"tree\" | \"custom\""
+    },
+    {
+      "id": "FocusRingOptions",
+      "name": "FocusRingOptions",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface FocusRingOptions",
+      "members": [
+        {
+          "name": "style",
+          "type": "FocusRingStyle",
+          "optional": true,
+          "description": "Ring draws an outline around the box; underline draws a bar below it; none disables the built-in ring."
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "optional": true,
+          "description": "Ring colour; defaults to a blue that reads on light and dark surfaces."
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "description": "Ring thickness in pixels (default 2)."
+        },
+        {
+          "name": "offset",
+          "type": "number",
+          "optional": true,
+          "description": "Gap between the box edge and the ring in pixels (default 2)."
+        },
+        {
+          "name": "radius",
+          "type": "number | \"auto\"",
+          "optional": true,
+          "description": "Corner radius; \"auto\" follows the box's borderRadius (default)."
+        },
+        {
+          "name": "visible",
+          "type": "FocusRingVisibility",
+          "optional": true,
+          "description": "\"always\" shows the ring whenever a node has focus; \"keyboard\" only after keyboard navigation."
+        }
+      ]
+    },
+    {
+      "id": "FocusRingStyle",
+      "name": "FocusRingStyle",
+      "kind": "type",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "",
+      "deprecated": false,
+      "typeText": "type FocusRingStyle = \"none\" | \"ring\" | \"underline\""
+    },
+    {
+      "id": "FocusRingVisibility",
+      "name": "FocusRingVisibility",
+      "kind": "type",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "",
+      "deprecated": false,
+      "typeText": "type FocusRingVisibility = \"always\" | \"keyboard\" | \"never\""
+    },
+    {
+      "id": "formatAccessibilityAudit",
+      "name": "formatAccessibilityAudit",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-audit.ts",
+      "summary": "Formats an audit result as lines, or \"No accessibility issues found.\" when clean.",
+      "deprecated": false,
+      "signature": "function formatAccessibilityAudit(result: AccessibilityAuditResult): string"
     },
     {
       "id": "forwardRef",
@@ -4606,6 +5634,136 @@ window.HOLLOW_API = {
           "description": ""
         }
       ]
+    },
+    {
+      "id": "getAccessibilityConfig",
+      "name": "getAccessibilityConfig",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "Returns the explicit app configuration (unresolved \"system\" values included).",
+      "deprecated": false,
+      "signature": "function getAccessibilityConfig(): AccessibilityConfig"
+    },
+    {
+      "id": "getAccessibilityNative",
+      "name": "getAccessibilityNative",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function getAccessibilityNative(): AccessibilityNativeBridge | null"
+    },
+    {
+      "id": "getAnnouncements",
+      "name": "getAnnouncements",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Announcement history, oldest first.",
+      "deprecated": false,
+      "signature": "function getAnnouncements(): Announcement[]"
+    },
+    {
+      "id": "getEffectiveTextScale",
+      "name": "getEffectiveTextScale",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "Effective text scale: the explicit number, or the OS value when textScale is \"system\".",
+      "deprecated": false,
+      "signature": "function getEffectiveTextScale(): number"
+    },
+    {
+      "id": "getFocusConfig",
+      "name": "getFocusConfig",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "Focus configuration with defaults applied.",
+      "deprecated": false,
+      "signature": "function getFocusConfig(): Required<Omit<FocusConfig, \"orderIds\" | \"ring\">> & { orderIds: string[]; ring: Required<FocusRingOptions>; }"
+    },
+    {
+      "id": "getFocusedId",
+      "name": "getFocusedId",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/events.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function getFocusedId(): string | null"
+    },
+    {
+      "id": "getFocusRingOptions",
+      "name": "getFocusRingOptions",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "Effective focus ring options with defaults applied.",
+      "deprecated": false,
+      "signature": "function getFocusRingOptions(): Required<FocusRingOptions>"
+    },
+    {
+      "id": "getFocusScope",
+      "name": "getFocusScope",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/events.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function getFocusScope(): string | null"
+    },
+    {
+      "id": "getHighContrast",
+      "name": "getHighContrast",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Effective high-contrast state (app override or OS setting).",
+      "deprecated": false,
+      "signature": "function getHighContrast(): boolean"
+    },
+    {
+      "id": "getLastAccessibilityTree",
+      "name": "getLastAccessibilityTree",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "The last tree pushed by syncAccessibilityTree (or null).",
+      "deprecated": false,
+      "signature": "function getLastAccessibilityTree(): AccessibilityTree | null"
+    },
+    {
+      "id": "getSystemAccessibility",
+      "name": "getSystemAccessibility",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function getSystemAccessibility(): SystemAccessibilityState"
+    },
+    {
+      "id": "getTextScale",
+      "name": "getTextScale",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Effective text scale (app override or OS setting).",
+      "deprecated": false,
+      "signature": "function getTextScale(): number"
+    },
+    {
+      "id": "HighContrastSetting",
+      "name": "HighContrastSetting",
+      "kind": "type",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "",
+      "deprecated": false,
+      "typeText": "type HighContrastSetting = \"system\" | \"on\" | \"off\""
     },
     {
       "id": "HollowChild",
@@ -4964,6 +6122,36 @@ window.HOLLOW_API = {
       ]
     },
     {
+      "id": "isAuditEnabled",
+      "name": "isAuditEnabled",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "Whether the per-frame accessibility audit is enabled.",
+      "deprecated": false,
+      "signature": "function isAuditEnabled(): boolean"
+    },
+    {
+      "id": "isFocusVisible",
+      "name": "isFocusVisible",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/events.ts",
+      "summary": "Whether the focus ring should be drawn (false after pointer focus, true after keyboard input).",
+      "deprecated": false,
+      "signature": "function isFocusVisible(): boolean"
+    },
+    {
+      "id": "isHighContrast",
+      "name": "isHighContrast",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "Effective high-contrast state after resolving \"system\" against the OS value.",
+      "deprecated": false,
+      "signature": "function isHighContrast(): boolean"
+    },
+    {
       "id": "jsx",
       "name": "jsx",
       "kind": "function",
@@ -5198,6 +6386,46 @@ window.HOLLOW_API = {
       ]
     },
     {
+      "id": "onAccessibilityChange",
+      "name": "onAccessibilityChange",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Alias of subscribeAccessibility for ergonomic naming.",
+      "deprecated": false,
+      "signature": "function onAccessibilityChange(listener: () => void): () => void"
+    },
+    {
+      "id": "pollAccessibilityActions",
+      "name": "pollAccessibilityActions",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Drains queued assistive-technology actions from the bridge and applies them to the current layout tree. Returns the actions that were applied.",
+      "deprecated": false,
+      "signature": "function pollAccessibilityActions(layout: LayoutNode[], bridge?: AccessibilityNativeBridge | null): AccessibilityAction[]"
+    },
+    {
+      "id": "pollAccessibilitySettings",
+      "name": "pollAccessibilitySettings",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Polls the OS text scale and high contrast settings through the bridge. Returns true on change.",
+      "deprecated": false,
+      "signature": "function pollAccessibilitySettings(bridge?: AccessibilityNativeBridge | null): boolean"
+    },
+    {
+      "id": "popFocusScope",
+      "name": "popFocusScope",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/events.ts",
+      "summary": "Pops a modal focus scope (the top one, or the matching container id when given).",
+      "deprecated": false,
+      "signature": "function popFocusScope(containerId?: string): void"
+    },
+    {
       "id": "PortalRoot",
       "name": "PortalRoot",
       "kind": "interface",
@@ -5220,6 +6448,16 @@ window.HOLLOW_API = {
           "description": ""
         }
       ]
+    },
+    {
+      "id": "pushFocusScope",
+      "name": "pushFocusScope",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/events.ts",
+      "summary": "Pushes a modal focus scope: Tab navigation is confined to the container until popped.",
+      "deprecated": false,
+      "signature": "function pushFocusScope(containerId: string): void"
     },
     {
       "id": "Ref",
@@ -5260,6 +6498,96 @@ window.HOLLOW_API = {
       ]
     },
     {
+      "id": "refreshAccessibilitySettings",
+      "name": "refreshAccessibilitySettings",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Alias for pollAccessibilitySettings() for callers that want to force a refresh.",
+      "deprecated": false,
+      "signature": "function refreshAccessibilitySettings(): boolean"
+    },
+    {
+      "id": "reportAccessibilityAudit",
+      "name": "reportAccessibilityAudit",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-audit.ts",
+      "summary": "Runs the audit and reports each issue through the diagnostics ring (source \"a11y\").",
+      "deprecated": false,
+      "signature": "function reportAccessibilityAudit(layout: LayoutNode[], options?: AccessibilityAuditOptions): AccessibilityAuditResult"
+    },
+    {
+      "id": "resetAccessibilityConfig",
+      "name": "resetAccessibilityConfig",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "Restores the defaults (system text scale/high contrast, default ring, no audit).",
+      "deprecated": false,
+      "signature": "function resetAccessibilityConfig(): void"
+    },
+    {
+      "id": "resetAccessibilityRuntime",
+      "name": "resetAccessibilityRuntime",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Clears the tree-sync cache (tests and window close).",
+      "deprecated": false,
+      "signature": "function resetAccessibilityRuntime(): void"
+    },
+    {
+      "id": "resetLiveRegions",
+      "name": "resetLiveRegions",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Clears live-region baselines (tests and window teardown).",
+      "deprecated": false,
+      "signature": "function resetLiveRegions(): void"
+    },
+    {
+      "id": "serializeAccessibilityTree",
+      "name": "serializeAccessibilityTree",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Serializes an accessibility tree as \"json\", \"text\" (indented dump) or \"native\" (bridge record format).",
+      "deprecated": false,
+      "signature": "function serializeAccessibilityTree(tree: AccessibilityTree, format?: \"json\" | \"text\" | \"native\"): string"
+    },
+    {
+      "id": "setAccessibilityNative",
+      "name": "setAccessibilityNative",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Installs the native bridge (hollow.ts wires the Bun/QuickJS native here; tests can install a fake).",
+      "deprecated": false,
+      "signature": "function setAccessibilityNative(bridge: AccessibilityNativeBridge | null): void"
+    },
+    {
+      "id": "setFocusVisible",
+      "name": "setFocusVisible",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/events.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function setFocusVisible(visible: boolean): void"
+    },
+    {
+      "id": "setSystemAccessibility",
+      "name": "setSystemAccessibility",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "Records the latest OS text scale / high contrast values reported by the native bridge.",
+      "deprecated": false,
+      "signature": "function setSystemAccessibility(next: Partial<SystemAccessibilityState>): boolean"
+    },
+    {
       "id": "shallowEqual",
       "name": "shallowEqual",
       "kind": "function",
@@ -5268,6 +6596,110 @@ window.HOLLOW_API = {
       "summary": "Shallow equality over props, or the custom compare when provided.",
       "deprecated": false,
       "signature": "function shallowEqual(previous: Record<string, unknown>, next: Record<string, unknown>, compare?: (previous: Record<string, unknown>, next: Record<string, unknown>) => boolean): boolean"
+    },
+    {
+      "id": "subscribeAccessibility",
+      "name": "subscribeAccessibility",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Subscribes to any accessibility setting change (config, OS text scale, high contrast).",
+      "deprecated": false,
+      "signature": "function subscribeAccessibility(listener: () => void): () => void"
+    },
+    {
+      "id": "subscribeAccessibilityConfig",
+      "name": "subscribeAccessibilityConfig",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function subscribeAccessibilityConfig(listener: Listener): () => void"
+    },
+    {
+      "id": "subscribeAnnouncements",
+      "name": "subscribeAnnouncements",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function subscribeAnnouncements(listener: () => void): () => void"
+    },
+    {
+      "id": "syncAccessibilityTree",
+      "name": "syncAccessibilityTree",
+      "kind": "function",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Builds the tree and pushes it to the native bridge when its encoded form changed since the last call. Returns the current tree.",
+      "deprecated": false,
+      "signature": "function syncAccessibilityTree(layout: LayoutNode[], options?: BuildAccessibilityTreeOptions): AccessibilityTree"
+    },
+    {
+      "id": "SystemAccessibilityState",
+      "name": "SystemAccessibilityState",
+      "kind": "interface",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "interface SystemAccessibilityState",
+      "members": [
+        {
+          "name": "textScale",
+          "type": "number",
+          "optional": false,
+          "description": ""
+        },
+        {
+          "name": "highContrast",
+          "type": "boolean",
+          "optional": false,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "id": "TextScaleSetting",
+      "name": "TextScaleSetting",
+      "kind": "type",
+      "group": "core",
+      "module": "runtime/a11y-config.ts",
+      "summary": "Accessibility configuration (leaf module: imports nothing, so layout.ts, paint.ts, events.ts and theme.tsx can all read the effective text scale, high-contrast state and focus-ring settings without creating cycles). Values are app-wide. configureAccessibility() sets explicit choices; the native bridge reports the operating-system preferences through setSystemAccessibility(), and \"system\" settings resolve against them.",
+      "deprecated": false,
+      "typeText": "type TextScaleSetting = number | \"system\""
+    },
+    {
+      "id": "useAccessibilityAudit",
+      "name": "useAccessibilityAudit",
+      "kind": "hook",
+      "group": "core",
+      "module": "runtime/a11y-audit.ts",
+      "summary": "Component-test / dev hook: audits the last committed layout after every render and returns the latest result. The result only changes identity when the formatted report changes, so using it cannot cause a render loop.",
+      "deprecated": false,
+      "signature": "function useAccessibilityAudit(options?: AccessibilityAuditOptions): AccessibilityAuditResult | null"
+    },
+    {
+      "id": "useAnnounce",
+      "name": "useAnnounce",
+      "kind": "hook",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Returns the stable announce() function for use in components.",
+      "deprecated": false,
+      "signature": "function useAnnounce(): typeof announce"
+    },
+    {
+      "id": "useAnnouncements",
+      "name": "useAnnouncements",
+      "kind": "hook",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "Reactive announcement history hook.",
+      "deprecated": false,
+      "signature": "function useAnnouncements(): Announcement[]"
     },
     {
       "id": "useCallback",
@@ -5298,6 +6730,16 @@ window.HOLLOW_API = {
       "summary": "",
       "deprecated": false,
       "signature": "function useEffect(create: EffectCallback, dependencies?: unknown[]): void"
+    },
+    {
+      "id": "useHighContrast",
+      "name": "useHighContrast",
+      "kind": "hook",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function useHighContrast(): boolean"
     },
     {
       "id": "useId",
@@ -5358,6 +6800,26 @@ window.HOLLOW_API = {
       "summary": "",
       "deprecated": false,
       "signature": "function useState<T>(initialValue: T | (() => T)): [T, StateSetter<T>]"
+    },
+    {
+      "id": "useSystemAccessibility",
+      "name": "useSystemAccessibility",
+      "kind": "hook",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function useSystemAccessibility(): SystemAccessibilityState"
+    },
+    {
+      "id": "useTextScale",
+      "name": "useTextScale",
+      "kind": "hook",
+      "group": "core",
+      "module": "runtime/accessibility.ts",
+      "summary": "",
+      "deprecated": false,
+      "signature": "function useTextScale(): number"
     },
     {
       "id": "Checkbox",
@@ -8435,7 +9897,7 @@ window.HOLLOW_API = {
       "kind": "hook",
       "group": "styling",
       "module": "runtime/styling/theme.tsx",
-      "summary": "Reads the active token set. Defaults to the light theme.",
+      "summary": "Reads the active token set. Defaults to the light theme; while OS/app high contrast is active, returns the high-contrast palette with the active theme's radius scale.",
       "deprecated": false,
       "signature": "function useTheme(): HollowTheme"
     },
@@ -11282,6 +12744,12 @@ window.HOLLOW_API = {
           "type": "boolean",
           "optional": true,
           "description": "Enables operating-system file drag-and-drop on this window (see onFileDrop)."
+        },
+        {
+          "name": "accessibility",
+          "type": "AccessibilityConfig",
+          "optional": true,
+          "description": "Accessibility options: text scale, high contrast, focus order/ring, announcements and the per-frame accessibility audit. See configureAccessibility() for the same options at runtime."
         }
       ]
     },
