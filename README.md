@@ -360,12 +360,12 @@ Keyed list rules: give each sibling item a stable `key` from its data identity. 
 ### J. Testing and quality
 
 - [x] `bun test` suite with a host stub covering render, hooks, memoization, layout, paint, images, animation, input, scrolling and the error overlay.
-- [ ] UI-level interaction tests driving a real native window.
-- [ ] Golden-image / screenshot tests per backend.
-- [ ] Cross-platform CI matrix (Windows and Linux build + test).
-- [ ] Fuzzing of the CSS parser and layout engine.
-- [ ] Property-based tests for layout invariants and event hit testing.
-- [ ] Native backend ABI conformance checks run on every supported platform.
+- [x] UI-level interaction tests driving a real native window: `bun run test:native` (after `bun run build`) opens real OS windows, injects mouse/keyboard input at the OS level and asserts state updates, window-title changes and text input on Windows and Linux (`test/native/ui-window.native.tsx`, helpers in `test/native/harness.ts`).
+- [x] Golden-image / screenshot tests per backend: OS screen captures of real windows compare against committed PNGs in `test/golden/win32/` and `test/golden/linux/` with channel and mismatch-ratio tolerance (`test/native/golden.native.tsx`, `test/native/png.ts`; refresh with `HOLLOW_GOLDEN_UPDATE=1`).
+- [x] Cross-platform CI matrix (Windows and Linux build + test): `.github/workflows/hollow-checks.yml` runs unit/property tests on both Windows and Linux alongside the native build, ABI check, real-window interaction tests and golden tests (Linux under Xvfb with `xdotool`).
+- [x] Fuzzing of the CSS parser and layout engine: seeded random tests of the TypeScript CSS/layout helpers (`test/fuzz.test.ts`) and a native C fuzzer for `hollow_css.c` (`test/fuzz-css.c`, also run under AddressSanitizer and UndefinedBehaviorSanitizer in CI).
+- [x] Property-based tests for layout invariants and event hit testing: randomized row/column flow trees checked against a reference layout model, flex-grow distribution, click hit-testing oracle including clipped overflow (`test/property.test.tsx`).
+- [x] Native backend ABI conformance checks run on every supported platform: `bun run abi:check` validates header/SCHEMA/QuickJS/backend source parity plus PE, ELF and Mach-O exports (`scripts/abi-check.ts`, self-tested by `test/abi-conformance.test.ts`), and CI runs it against the built Windows DLL, Linux `.so`, macOS `.dylib` and Android NDK `.so`.
 
 ### K. Ecosystem and distribution
 

@@ -254,7 +254,7 @@ export function TextInput(props: TextInputProps) {
         }
       }}
       onTextInput={(input: string, event: any) => {
-        if (disabled || event?.ctrlKey || event?.metaKey || input === "\b" || input === "\u007f" || input === "\r" || input === "\n") return;
+        if (disabled || event?.ctrlKey || event?.metaKey || input === "\t" || input === "\b" || input === "\u007f" || input === "\r" || input === "\n") return;
         replaceSelection(input);
       }}
       style={{ width, paddingX: 12, paddingY: 10, borderRadius: theme.radius.md, borderWidth: focused ? 2 : 1,

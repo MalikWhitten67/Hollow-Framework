@@ -37,6 +37,7 @@
     "create-hollow-app": "./scripts/create-app.ts"
   },
   "scripts": {
+    "abi:check": "bun run scripts/abi-check.ts",
     "api:docs": "bun run scripts/api-docs.ts",
     "build": "bun run scripts/build.ts",
     "build:android": "bun run scripts/build.ts --platform=android",
@@ -50,6 +51,7 @@
     "package": "bun run scripts/installers.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
+    "test:native": "bun test ./test/native/ui-window.native.tsx ./test/native/golden.native.tsx",
     "test:all": "bun run typecheck && bun test"
   },
   "publishConfig": {

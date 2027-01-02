@@ -22,38 +22,79 @@ jobs:
         run: bun install
       - name: TypeScript typecheck
         run: bun run typecheck
+      - name: ABI source conformance (header, schema, QuickJS, all backends)
+        run: bun run abi:check
       - name: Native CSS parser and cascade tests
         run: |
           gcc -std=c11 -Wall -Wextra -ICore test/css-native.c -lm -o css-native-test
           ./css-native-test
-      - name: Runtime unit tests
+      - name: CSS parser fuzzing
+        run: |
+          gcc -std=c11 -O1 -g -Wall -Wextra -ICore test/fuzz-css.c -lm -o fuzz-css
+          ./fuzz-css 2000 20260101
+      - name: CSS parser fuzzing under AddressSanitizer and UndefinedBehaviorSanitizer
+        run: |
+          gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -ICore test/fuzz-css.c -lm -o fuzz-css-asan
+          ./fuzz-css-asan 500 20260102
+      - name: Runtime unit tests, property-based tests and ABI conformance self-tests
         run: bun test
 
-  native-linux-build:
-    runs-on: ubuntu-latest
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - name: Install X11 and Cairo development packages
+      - name: Install Linux build and UI-test packages
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-dev libcairo2-dev pkg-config xvfb
+          sudo apt-get install -y libx11-dev libcairo2-dev pkg-config xvfb xdotool
+      - name: Install MinGW-w64 GCC
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
       - name: Install dependencies
         run: bun install
-      - name: Build Linux native library
+      - name: Runtime unit tests, property-based tests and ABI conformance self-tests
+        run: bun test
+      - name: Build Linux native library and executable
+        if: runner.os == 'Linux'
         run: bun run build
-      - name: Check the Linux library exports all 133 ABI symbols
+      - name: Build Windows native library and executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          bun run build
+          if (-not (Test-Path Core/build/hollow.dll)) { throw "Core/build/hollow.dll was not produced" }
+      - name: Check built Linux library exports all 133 ABI symbols
+        if: runner.os == 'Linux'
         run: |
           lib=Core/build/libhollow-linux-x86_64.so
           test -f "$lib"
-          nm -D --defined-only "$lib" | awk '{print $3}' | sort > /tmp/defined.txt
-          grep -oE 'HOLLOW_EXPORT[^(]*\b(hollow_[a-z0-9_]+)\(' Core/hollow.h | grep -oE 'hollow_[a-z0-9_]+' | sort -u > /tmp/expected.txt
-          echo "ABI symbols: $(wc -l < /tmp/expected.txt)"
-          comm -23 /tmp/expected.txt /tmp/defined.txt > /tmp/missing.txt
-          if [ -s /tmp/missing.txt ]; then echo "Missing exports:"; cat /tmp/missing.txt; exit 1; fi
+          bun run abi:check --lib "$lib"
+      - name: Check built Windows library exports all 133 ABI symbols
+        if: runner.os == 'Windows'
+        run: bun run abi:check --lib Core/build/hollow.dll
+      - name: Real-window interaction and golden-image tests (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" bun run test:native
+      - name: Real-window interaction and golden-image tests (Windows)
+        if: runner.os == 'Windows'
+        run: bun run test:native
       - name: Headless launch smoke test (demo window opens and runs)
+        if: runner.os == 'Linux'
         run: |
           set +e
           xvfb-run -a -s "-screen 0 900x760x24" timeout 6 bun run demo
@@ -62,36 +103,6 @@ jobs:
           echo "demo exit code: $code"
           # 124 means timeout stopped the still-running event loop: the window opened and did not crash.
           test "$code" = "124"
-
-  native-windows-build:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-      - name: Install MinGW-w64 GCC
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: true
-          install: mingw-w64-x86_64-gcc
-      - name: Build Windows native DLL
-        shell: pwsh
-        run: |
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          bun run build
-          if (-not (Test-Path Core/build/hollow.dll)) { throw "Core/build/hollow.dll was not produced" }
-      - name: Check the DLL exports all 133 ABI symbols
-        shell: pwsh
-        run: |
-          $text = & "C:\msys64\mingw64\bin\objdump.exe" -p Core/build/hollow.dll | Out-String
-          $exports = [regex]::Matches($text, '\bhollow_[a-z0-9_]+\b') | ForEach-Object { $_.Value } | Sort-Object -Unique
-          $header = Get-Content Core/hollow.h -Raw
-          $expected = [regex]::Matches($header, 'HOLLOW_EXPORT[^(]*\b(hollow_[a-z0-9_]+)\(') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
-          "ABI symbols: $($expected.Count) expected, $($exports.Count) exported"
-          $missing = $expected | Where-Object { $exports -notcontains $_ }
-          if ($missing) { throw "Missing exports: $($missing -join ', ')" }
 
   native-macos-build:
     runs-on: macos-latest
@@ -108,8 +119,32 @@ jobs:
         run: |
           lib=$(ls Core/build/libhollow-darwin-*.dylib)
           test -f "$lib"
-          nm -gU "$lib" | awk '{print $3}' | sed 's/^_//' | grep -E '^hollow_' | sort -u > /tmp/defined.txt
-          grep -oE 'HOLLOW_EXPORT[^(]*\b(hollow_[a-z0-9_]+)\(' Core/hollow.h | grep -oE 'hollow_[a-z0-9_]+' | sort -u > /tmp/expected.txt
-          echo "ABI symbols: $(wc -l < /tmp/expected.txt)"
-          comm -23 /tmp/expected.txt /tmp/defined.txt > /tmp/missing.txt
-          if [ -s /tmp/missing.txt ]; then echo "Missing exports:"; cat /tmp/missing.txt; exit 1; fi
+          bun run abi:check --lib "$lib"
+
+  native-android-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install
+      - name: Build Android native library with the NDK
+        run: |
+          ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          if [ -z "$ndk" ]; then
+            ndk=$(ls -d "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"/ndk/* 2>/dev/null | sort -V | tail -n 1)
+          fi
+          test -n "$ndk"
+          test -f "$ndk/build/cmake/android.toolchain.cmake"
+          cmake -S Core/android -B build/android-native \
+            -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24
+          cmake --build build/android-native -j 2
+      - name: Check the Android library exports all 133 ABI symbols
+        run: |
+          lib=build/android-native/libhollow.so
+          test -f "$lib"
+          bun run abi:check --lib "$lib"
